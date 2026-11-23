@@ -45,7 +45,7 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
         for _, row in schedule.iterrows()
         if "발표" in str(row["주요 업무"]) and pd.notna(row["종료"])
     }
-    legend = [('완료', 'done'), ('진행', 'active'), ('대기', 'planned')]
+    legend = [('완료', 'done'), ('진행', 'active'), ('대기', 'planned'), ('마감일', 'deadline')]
     legend_html = "".join(
         f'<span class="wbs-legend"><i class="{kind}"></i>{label}</span>' for label, kind in legend
     )
@@ -70,9 +70,12 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
         cells = []
         for day in dates:
             active = start is not None and end is not None and start <= day <= end
+            is_deadline = day == end
             highlight = " milestone-col" if day in milestones else ""
-            cell = f'<span class="wbs-block {kind}"></span>' if active else ""
-            cells.append(f'<td class="day-cell{highlight}" title="{day:%Y-%m-%d}">{cell}</td>')
+            bar = f'<span class="wbs-block {kind}"></span>' if active else ""
+            point = '<span class="wbs-deadline" aria-label="마감일"></span>' if is_deadline else ""
+            title = f'마감 · {day:%Y-%m-%d}' if is_deadline else f'{day:%Y-%m-%d}'
+            cells.append(f'<td class="day-cell{highlight}" title="{title}">{bar}{point}</td>')
         body.append(
             '<tr class="task-row">'
             f'<th class="task">{escape(str(row["주요 업무"]))}</th>'
@@ -95,6 +98,7 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
 #wbs-slide .wbs-legend i {{display:inline-block; width:12px; height:12px; border-radius:2px;}}
 #wbs-slide .done {{background:#87a85c;}} #wbs-slide .active {{background:#8b705b;}}
 #wbs-slide .planned {{background:#c7b39b;}} #wbs-slide .other {{background:#a5a5a5;}}
+#wbs-slide .wbs-legend i.deadline {{background:#70b72e;border-radius:50%;}}
 #wbs-slide .wbs-scroll {{overflow-x:auto; border:1px solid #ded6cb;}}
 #wbs-slide table {{border-collapse:collapse; table-layout:fixed; min-width:{width}px; width:100%;}}
 #wbs-slide th, #wbs-slide td {{box-sizing:border-box; padding:0; border-right:1px solid #e4dbcf;}}
@@ -117,7 +121,11 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
 #wbs-slide tbody .owner,#wbs-slide tbody .status,#wbs-slide tbody .progress,#wbs-slide tbody .date {{text-align:center;font-size:11px;}}
 #wbs-slide .status-badge {{display:inline-block;padding:2px 6px;border-radius:10px;color:white;font-weight:600;}}
 #wbs-slide tbody .day-cell.milestone-col {{background:rgba(195,59,45,.08);}}
+#wbs-slide tbody .day-cell {{position:relative;}}
 #wbs-slide .wbs-block {{display:block; width:calc(100% - 2px); height:10px; margin:0 1px; border-radius:2px;}}
+#wbs-slide .wbs-deadline {{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+                            width:11px;height:11px;border-radius:50%;background:#70b72e;
+                            box-shadow:0 0 0 2px #fff;}}
 #wbs-slide .wbs-foot {{margin:9px 0 4px; color:#99887a; font-size:11px;}}
 </style>
 <section id="wbs-slide">

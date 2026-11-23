@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 import os
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from dotenv import load_dotenv
 
 import core
 import presentation_ui
+import wbs_ui
 
 BASE = Path(__file__).parent
 load_dotenv(BASE / ".env", override=False)
@@ -215,27 +215,7 @@ with tab_items:
 # ── 일정 ──
 with tab_plan:
     presentation_ui.page_heading("프로젝트 수행 일정")
-    sched_path = BASE / "data" / "schedule.csv"
-    if not sched_path.exists():
-        st.info("data/schedule.csv가 없습니다. (열: 단계, 시작, 종료)")
-    else:
-        sc = pd.read_csv(sched_path, parse_dates=["시작", "종료"])
-        today = pd.Timestamp(dt.date.today())
-        sc["상태"] = ["완료" if e < today else ("예정" if s > today else "진행 중") for s, e in zip(sc["시작"], sc["종료"])]
-        sc["종료_표시"] = sc["종료"] + pd.Timedelta(days=1)  # 종료일 하루를 막대에 포함
-        states = ["완료", "진행 중", "예정"]
-        bars = alt.Chart(sc).mark_bar(cornerRadius=4, height=18).encode(
-            y=alt.Y("단계:N", sort=list(sc["단계"]), title=None),
-            x=alt.X("시작:T", title=None, axis=alt.Axis(format="%m.%d")), x2="종료_표시:T",
-            color=alt.Color("상태:N", title=None, legend=alt.Legend(orient="top"),
-                            scale=alt.Scale(domain=states, range=["#898781", C_FIRST, "#b7d3f6"])),
-            tooltip=["단계", alt.Tooltip("시작:T", format="%Y-%m-%d"), alt.Tooltip("종료:T", format="%Y-%m-%d"), "상태"])
-        now = alt.Chart(pd.DataFrame({"오늘": [today]})).mark_rule(color="#d03b3b", strokeDash=[4, 4]).encode(x="오늘:T")
-        st.altair_chart(bars + now)
-        d_day = (sc["종료"].max() - today).days
-        st.caption(f"빨간 점선 = 오늘 · 마지막 일정({sc['단계'].iloc[-1]})까지 D-{d_day}" if d_day >= 0 else "빨간 점선 = 오늘")
-        if is_sample:
-            st.caption("일정 날짜도 예시입니다. data/schedule.csv를 실제 날짜로 고치세요.")
+    wbs_ui.render_schedule(BASE)
 
 # ── AI 분석 ──
 with tab_ai:

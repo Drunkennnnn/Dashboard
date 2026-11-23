@@ -2,3 +2,5 @@
 __pycache__/
 .venv/
 .env
+.wbs_style.json
+.wbs_style.json.tmp

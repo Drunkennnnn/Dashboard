@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 from pathlib import Path
 from zipfile import BadZipFile
@@ -12,7 +13,50 @@ import pandas as pd
 import streamlit as st
 
 from wbs import read_wbs, read_wbs_calendar
-from wbs_presentation import build_wbs_grid
+from wbs_presentation import build_wbs_grid, normalize_style
+
+
+def _saved_style(base: Path) -> dict:
+    path = base / ".wbs_style.json"
+    try:
+        return normalize_style(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return normalize_style()
+
+
+def _style_controls(base: Path) -> dict:
+    saved = _saved_style(base)
+    with st.expander("WBS 화면 디자인 조정"):
+        st.caption("변경 즉시 아래 표에 적용됩니다. 원본 Excel은 수정하지 않습니다.")
+        left, right = st.columns(2)
+        with left:
+            row_height = st.slider("업무 행 높이", 26, 56, saved["row_height"], key="wbs_row_height")
+            bar_height = st.slider("일정 막대 두께", 4, 24, saved["bar_height"], key="wbs_bar_height")
+            font_size = st.slider("업무 글자 크기", 10, 16, saved["font_size"], key="wbs_font_size")
+        with right:
+            day_width = st.slider("날짜 칸 너비", 18, 38, saved["day_width"], key="wbs_day_width")
+            point_size = st.slider("마감 포인트 크기", 6, 20, saved["point_size"], key="wbs_point_size")
+        colors = st.columns(4)
+        done_color = colors[0].color_picker("완료", saved["done_color"], key="wbs_done_color")
+        active_color = colors[1].color_picker("진행", saved["active_color"], key="wbs_active_color")
+        planned_color = colors[2].color_picker("대기", saved["planned_color"], key="wbs_planned_color")
+        deadline_color = colors[3].color_picker("마감", saved["deadline_color"], key="wbs_deadline_color")
+        style = normalize_style({
+            "row_height": row_height, "day_width": day_width,
+            "bar_height": bar_height, "point_size": point_size, "font_size": font_size,
+            "done_color": done_color, "active_color": active_color,
+            "planned_color": planned_color, "deadline_color": deadline_color,
+        })
+        if st.button("화면 설정 저장", key="wbs_save_style"):
+            path = base / ".wbs_style.json"
+            temporary = base / ".wbs_style.json.tmp"
+            try:
+                temporary.write_text(json.dumps(style, ensure_ascii=False, indent=2), encoding="utf-8")
+                temporary.replace(path)
+                st.success("이 PC의 화면 설정을 저장했습니다.")
+            except OSError as exc:
+                st.error(f"화면 설정을 저장하지 못했습니다: {exc}")
+    return style
 
 
 def _wbs_path(base: Path) -> tuple[Path, bool]:
@@ -44,7 +88,8 @@ def render_schedule(base: Path) -> None:
         return
 
     st.caption(f"WBS 원본: {path.name} · 마지막 저장: {modified} · 10초마다 새로고침")
-    st.html(build_wbs_grid(schedule, calendar, dt.date.today()))
+    style = _style_controls(base)
+    st.html(build_wbs_grid(schedule, calendar, dt.date.today(), style))
     with st.expander("세부 업무 보기"):
         st.dataframe(schedule.style.format({"진척률": "{:.0f}%", "시작": "{:%Y-%m-%d}", "종료": "{:%Y-%m-%d}"}),
                      hide_index=True, width="stretch")

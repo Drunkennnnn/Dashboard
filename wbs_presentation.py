@@ -84,41 +84,41 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
             f'<td class="date">{end_text}</td>'
             + "".join(cells) + '</tr>'
         )
-    width = 1050 + 27 * len(dates)
+    width = 770 + 22 * len(dates)
     return f"""
 <style>
 #wbs-slide {{font-family: 'Malgun Gothic', 'Noto Sans KR', sans-serif; color:#3a2b22;}}
-#wbs-slide .wbs-meta {{display:flex; justify-content:space-between; align-items:center; gap:20px; margin:8px 0 18px; flex-wrap:wrap;}}
-#wbs-slide .wbs-period {{font-size:20px; font-weight:700;}}
-#wbs-slide .wbs-legends {{display:flex; gap:22px; flex-wrap:wrap; color:#5d5046;}}
-#wbs-slide .wbs-legend {{display:inline-flex; align-items:center; gap:7px; font-size:14px;}}
-#wbs-slide .wbs-legend i {{display:inline-block; width:17px; height:17px;}}
+#wbs-slide .wbs-meta {{display:flex; justify-content:space-between; align-items:center; gap:16px; margin:4px 0 12px; flex-wrap:wrap;}}
+#wbs-slide .wbs-period {{font-size:17px; font-weight:650;}}
+#wbs-slide .wbs-legends {{display:flex; gap:16px; flex-wrap:wrap; color:#5d5046;}}
+#wbs-slide .wbs-legend {{display:inline-flex; align-items:center; gap:6px; font-size:12px;}}
+#wbs-slide .wbs-legend i {{display:inline-block; width:12px; height:12px; border-radius:2px;}}
 #wbs-slide .done {{background:#87a85c;}} #wbs-slide .active {{background:#8b705b;}}
 #wbs-slide .planned {{background:#c7b39b;}} #wbs-slide .other {{background:#a5a5a5;}}
 #wbs-slide .wbs-scroll {{overflow-x:auto; border:1px solid #ded6cb;}}
 #wbs-slide table {{border-collapse:collapse; table-layout:fixed; min-width:{width}px; width:100%;}}
 #wbs-slide th, #wbs-slide td {{box-sizing:border-box; padding:0; border-right:1px solid #e4dbcf;}}
-#wbs-slide thead tr:first-child th {{height:38px; background:#80776e; color:white; font-size:17px;}}
-#wbs-slide thead tr:nth-child(2) th {{height:32px; background:#eee9e1; font-size:14px;}}
-#wbs-slide thead tr:nth-child(3) th {{height:34px; background:#f8f4ef; color:#8b7a6c; font-size:13px; font-weight:400;}}
-#wbs-slide thead .task-head {{width:130px;}} #wbs-slide thead .detail-head {{width:260px;}}
-#wbs-slide thead .owner-head {{width:105px;}} #wbs-slide thead .status-head {{width:80px;}}
-#wbs-slide thead .progress-head {{width:75px;}} #wbs-slide thead .date-head {{width:132px;}}
-#wbs-slide .day-head, #wbs-slide .day-cell {{width:27px; min-width:27px; text-align:center;}}
+#wbs-slide thead tr:first-child th {{height:30px; background:#80776e; color:white; font-size:13px; font-weight:650;}}
+#wbs-slide thead tr:nth-child(2) th {{height:24px; background:#eee9e1; font-size:12px;}}
+#wbs-slide thead tr:nth-child(3) th {{height:25px; background:#f8f4ef; color:#8b7a6c; font-size:11px; font-weight:400;}}
+#wbs-slide thead .task-head {{width:112px;}} #wbs-slide thead .detail-head {{width:240px;}}
+#wbs-slide thead .owner-head {{width:90px;}} #wbs-slide thead .status-head {{width:70px;}}
+#wbs-slide thead .progress-head {{width:68px;}} #wbs-slide thead .date-head {{width:95px;}}
+#wbs-slide .day-head, #wbs-slide .day-cell {{width:22px; min-width:22px; text-align:center;}}
 #wbs-slide thead tr:nth-child(3) th.milestone {{background:#c33b2d; color:white; font-weight:700;}}
-#wbs-slide tbody .phase-row {{height:32px;background:#e8ded2;}}
-#wbs-slide tbody .phase-row th {{padding:5px 12px;text-align:left;font-size:14px;font-weight:800;}}
-#wbs-slide tbody .task-row {{height:43px;}}
+#wbs-slide tbody .phase-row {{height:25px;background:#eee8df;}}
+#wbs-slide tbody .phase-row th {{padding:3px 9px;text-align:left;font-size:12px;font-weight:700;}}
+#wbs-slide tbody .task-row {{height:31px;}}
 #wbs-slide tbody .task-row:nth-child(odd) {{background:#f8f4ef;}}
 #wbs-slide tbody .task-row:nth-child(even) {{background:#fff;}}
-#wbs-slide tbody .task,#wbs-slide tbody .detail {{padding:5px 9px;text-align:left;overflow-wrap:anywhere;}}
-#wbs-slide tbody .task {{font-size:13px;font-weight:700;}}
-#wbs-slide tbody .detail {{font-size:12px;color:#66594e;}}
-#wbs-slide tbody .owner,#wbs-slide tbody .status,#wbs-slide tbody .progress,#wbs-slide tbody .date {{text-align:center;font-size:12px;}}
-#wbs-slide .status-badge {{display:inline-block;padding:4px 8px;border-radius:12px;color:white;font-weight:700;}}
+#wbs-slide tbody .task,#wbs-slide tbody .detail {{padding:3px 6px;text-align:left;overflow-wrap:anywhere;}}
+#wbs-slide tbody .task {{font-size:12px;font-weight:650;}}
+#wbs-slide tbody .detail {{font-size:11px;color:#66594e;}}
+#wbs-slide tbody .owner,#wbs-slide tbody .status,#wbs-slide tbody .progress,#wbs-slide tbody .date {{text-align:center;font-size:11px;}}
+#wbs-slide .status-badge {{display:inline-block;padding:2px 6px;border-radius:10px;color:white;font-weight:600;}}
 #wbs-slide tbody .day-cell.milestone-col {{background:rgba(195,59,45,.08);}}
-#wbs-slide .wbs-block {{display:block; width:calc(100% - 2px); height:24px; margin:0 1px;}}
-#wbs-slide .wbs-foot {{margin:12px 0 4px; color:#99887a; font-size:12px;}}
+#wbs-slide .wbs-block {{display:block; width:calc(100% - 2px); height:10px; margin:0 1px; border-radius:2px;}}
+#wbs-slide .wbs-foot {{margin:9px 0 4px; color:#99887a; font-size:11px;}}
 </style>
 <section id="wbs-slide">
   <div class="wbs-meta"><div class="wbs-period">기간&nbsp; {earliest:%Y.%m.%d} ~ {latest:%Y.%m.%d}</div><div class="wbs-legends">{legend_html}</div></div>

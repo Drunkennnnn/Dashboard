@@ -1,7 +1,7 @@
 """취약점 진단 프로젝트 대시보드 (Streamlit).
 
 실행:  streamlit run app.py
-데이터: data/findings.csv, data/schedule.csv (지금은 예시 데이터)
+데이터: 산출물/보고서/결과 보고서, 산출물/취약점진단_WBS.xlsx
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 import core
 import presentation_ui
+import report_data
 import wbs_ui
 
 BASE = Path(__file__).parent
@@ -35,12 +36,39 @@ def read_table(path_or_bytes, name: str) -> pd.DataFrame:
     return pd.read_csv(path_or_bytes)
 
 
-def load_findings() -> tuple[pd.DataFrame, bool]:
+@st.cache_data
+def read_reports(path: str, signature: tuple) -> pd.DataFrame:
+    """Cache parsed results until a source report is saved again."""
+    return report_data.load_reports(Path(path))
+
+
+def report_root() -> Path:
+    configured = os.environ.get("REPORTS_PATH")
+    path = Path(configured) if configured else BASE.parent / "산출물" / "보고서" / "결과 보고서"
+    return path if path.is_absolute() else BASE / path
+
+
+def load_findings() -> tuple[pd.DataFrame, bool, Path | None, tuple | None]:
     up = st.sidebar.file_uploader("진단 결과 파일 (CSV / Excel)", type=["csv", "xlsx", "xlsm"],
                                   help="필수 열: " + ", ".join(core.REQUIRED_COLS))
     if up is not None:
-        return core.normalize(read_table(up, up.name)), False
-    return core.normalize(read_table(BASE / "data" / "findings.csv", "findings.csv")), True
+        return core.normalize(read_table(up, up.name)), False, None, None
+    root = report_root()
+    if root.is_dir():
+        signature = report_data.report_signature(root)
+        return core.normalize(read_reports(str(root), signature)), False, root, signature
+    return core.normalize(read_table(BASE / "data" / "findings.csv", "findings.csv")), True, None, None
+
+
+@st.fragment(run_every="15s")
+def watch_reports(root: Path, signature: tuple) -> None:
+    """Refresh all result pages after the user saves a local source report."""
+    try:
+        if report_data.report_signature(root) != signature:
+            st.rerun(scope="app")
+    except (FileNotFoundError, OSError):
+        # A report may briefly disappear while an editor replaces its saved file.
+        pass
 
 
 def get_api_key() -> str | None:
@@ -61,10 +89,13 @@ def ask_openai(messages: list[dict], model: str, key: str) -> str:
 # ───────────────────────── 사이드바 ─────────────────────────
 st.sidebar.header("데이터")
 try:
-    df_all, is_sample = load_findings()
+    df_all, is_sample, reports_root, reports_signature = load_findings()
 except Exception as e:  # 열 이름이 다르거나 파일이 깨진 경우
     st.error(f"데이터를 읽지 못했습니다: {e}")
     st.stop()
+if reports_root is not None and reports_signature is not None:
+    watch_reports(reports_root, reports_signature)
+    st.sidebar.caption("로컬 결과보고서 연동 · 저장 후 약 15초 이내 갱신 · 원본 읽기 전용")
 
 st.sidebar.header("필터")
 domains = [d for d in core.DOMAIN_ORDER if d in set(df_all["영역"])] + \
@@ -94,17 +125,25 @@ if df.empty:
 
 dom_sum = core.summarize(df, "영역", sev_w)
 tgt_sum = core.summarize(df, "대상", sev_w)
-tab_over, tab_cloud, tab_infra, tab_web, tab_remediation, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["전체 결과", "Cloud", "Infra", "WEB", "이행 현황", "등급", "취약 항목", "일정", "AI 분석"])
+tab_over, tab_remediation, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["전체 결과", "이행 현황", "등급", "취약 항목", "일정", "AI 분석"])
 
 # ── 발표자료와 같은 진단 결과 화면 ──
 with tab_over:
-    presentation_ui.render_overview(df)
-with tab_cloud:
-    presentation_ui.render_cloud(df)
-with tab_infra:
-    presentation_ui.render_infra(df)
-with tab_web:
-    presentation_ui.render_web(df)
+    sub_over, sub_cloud, sub_infra, sub_web, sub_target = st.tabs(["종합", "Cloud", "Infra", "WEB", "진단 대상 상세"])
+    with sub_over:
+        presentation_ui.render_overview(df)
+    with sub_cloud:
+        presentation_ui.render_cloud(df)
+    with sub_infra:
+        presentation_ui.render_infra(df)
+    with sub_web:
+        presentation_ui.render_web(df)
+    with sub_target:
+        targets = list(df.groupby(["영역", "대상"], sort=False))
+        selected = st.selectbox("진단 대상", range(len(targets)),
+                                format_func=lambda index: f"{targets[index][0][0]} · {targets[index][0][1]}")
+        if selected is not None:
+            presentation_ui.render_target_detail(targets[selected][1])
 
 # ── 이행 현황 ──
 with tab_remediation:

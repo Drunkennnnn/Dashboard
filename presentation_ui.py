@@ -6,6 +6,7 @@ All displayed counts come from the currently selected dashboard data.
 from __future__ import annotations
 
 from html import escape
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -196,7 +197,8 @@ def render_overview(df: pd.DataFrame) -> None:
                         DOMAIN_COLORS.get(name, "#8a6a50")))
     severity = df[df["최초 진단 결과"] == "취약"]["중요도"].value_counts()
     severity_items = [(s, float(severity.get(s, 0)), str(int(severity.get(s, 0))), c)
-                      for s, c in (("상", "#bf3b2b"), ("중", "#d98a1f"), ("하", "#cdb79b"))]
+                      for s, c in (("상", "#bf3b2b"), ("중", "#d98a1f"), ("하", "#cdb79b"),
+                                   ("미표기", "#8b7b6e"))]
     chart_left, chart_right = st.columns(2, gap="large")
     with chart_left:
         note = " · ".join(f"{DOMAIN_LABELS.get(d, d)} "
@@ -353,3 +355,39 @@ def render_web(df: pd.DataFrame) -> None:
     with right:
         _render(_progress_card("사이트별 취약 항목", rows))
     footer(24)
+
+
+def render_target_detail(df: pd.DataFrame) -> None:
+    """Show one diagnostic target using current report rows."""
+    domain = str(df["영역"].iloc[0])
+    target = str(df["대상"].iloc[0])
+    vulnerable = int((df["최초 진단 결과"] == "취약").sum())
+    good = int((df["최초 진단 결과"] == "양호").sum())
+    na = int((df["최초 진단 결과"] == "N/A").sum())
+    grade, _ = _grade(df)
+    page_heading(f"{target} 상세 결과", f"{domain} · {len(df)}개 항목 중 취약 {vulnerable}건 · {grade} 등급")
+
+    group_col = "분류" if "분류" in df.columns else "중요도"
+    chart_data = df.copy()
+    chart_data[group_col] = chart_data[group_col].fillna("미분류").astype(str).str.strip().replace("", "미분류")
+    rows = [(name, int((group["최초 진단 결과"] == "취약").sum()), len(group))
+            for name, group in chart_data.groupby(group_col, sort=False)]
+    left, right = st.columns([1, 2.8], gap="large")
+    with left:
+        _render(_grade_panel(df, [("취약", vulnerable, "#bf3b2b"),
+                                  ("양호", good, "#6f9953"),
+                                  ("N/A", na, "#ddd3c6")],
+                             f"{domain} · {target} · {len(df)}개 점검 항목"))
+    with right:
+        _render(_progress_card("분류별 취약 항목" if group_col == "분류" else "중요도별 취약 항목", rows))
+
+    st.subheader("진단 항목별 결과")
+    columns = [name for name in ("분류", "항목코드", "항목명", "중요도", "최초 진단 결과", "판정 근거")
+               if name in df.columns]
+    st.dataframe(df[columns], hide_index=True, width="stretch")
+    if "보고서" in df.columns:
+        sources = [Path(path).name for path in df["보고서"].dropna().unique() if str(path).strip()]
+        if sources:
+            st.caption("출처: " + ", ".join(sources) + " · 원본 읽기 전용")
+    if "판정 근거" in df.columns and df["판정 근거"].astype(str).str.contains("양호로 간주", regex=False).any():
+        st.caption("Word 보고서는 취약 항목 목록만 명시합니다. 목록에 없는 점검 항목은 양호로 간주한 값입니다.")

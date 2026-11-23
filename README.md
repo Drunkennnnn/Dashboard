@@ -5,6 +5,9 @@
     streamlit run app.py
 
 ## OpenAI 키
+로컬에서는 `.env.example`을 `.env`로 복사하고 `OPENAI_API_KEY`에 발급받은 키를 넣습니다.
+`.env`는 Git에서 제외되며, 변경한 뒤에는 앱을 다시 실행하세요.
+
 `.streamlit/secrets.toml.example`을 `.streamlit/secrets.toml`로 복사하고 키를 넣습니다.
 (환경 변수 `OPENAI_API_KEY`나 사이드바 입력도 가능, 모델은 사이드바 또는 `OPENAI_MODEL`)
 

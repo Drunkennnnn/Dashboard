@@ -12,10 +12,12 @@ from pathlib import Path
 import altair as alt
 import pandas as pd
 import streamlit as st
+from dotenv import load_dotenv
 
 import core
 
 BASE = Path(__file__).parent
+load_dotenv(BASE / ".env", override=False)
 C_FIRST, C_AFTER = "#2a78d6", "#eb6834"           # 최초 진단 / 이행 점검
 C_STATUS = {"조치 완료": "#0ca30c", "미조치": "#d03b3b", "미점검": "#898781"}
 PHASES = ["최초 진단", "이행 점검"]

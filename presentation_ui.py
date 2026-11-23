@@ -5,6 +5,7 @@ All displayed counts come from the currently selected dashboard data.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -117,18 +118,12 @@ def apply_theme() -> None:
                     color:var(--grade-color); background:var(--pill-bg);
                     font-size:.91rem; font-weight:800; }
   .ppt-infra-count { color:var(--ppt-muted); font-size:.87rem; white-space:nowrap; }
-  .ppt-footer { display:flex; justify-content:space-between; gap:1rem;
-                align-items:center; color:#a99c90; font-size:.74rem;
-                margin:4rem 1px 0; padding-bottom:.5rem; }
-  .ppt-footer strong { color:#3d2b1f; }
-  .ppt-footer .active { background:#7a7066; color:#fff; border-radius:20px;
-                        padding:8px 17px; white-space:nowrap; }
   @media (max-width:950px) {
     [data-testid="stMainBlockContainer"] { padding:1.3rem 1rem 3rem; }
     .ppt-page-heading h1 { font-size:2.15rem; }
     .ppt-page-heading p { font-size:1.02rem; }
     .ppt-infra-row { grid-template-columns:80px minmax(70px,1fr) 66px; }
-    .ppt-infra-pill, .ppt-infra-count, .ppt-footer .nav { display:none; }
+    .ppt-infra-pill, .ppt-infra-count { display:none; }
     .ppt-grade-badge { width:90px; height:90px; font-size:3rem; }
   }
 </style>
@@ -138,17 +133,6 @@ def apply_theme() -> None:
 def page_heading(title: str, subtitle: str = "") -> None:
     description = f"<p>{_e(subtitle)}</p>" if subtitle else ""
     _render(f'<div class="ppt-page-heading"><h1>{_e(title)}</h1>{description}</div>')
-
-
-def footer(slide: int | str) -> None:
-    _render(f"""
-<div class="ppt-footer">
-  <span>JM Collection &nbsp;|&nbsp; 취약점 진단 프로젝트 중간보고</span>
-  <span class="nav">01&nbsp; 프로젝트 개요 &nbsp;&nbsp;&nbsp; 02&nbsp; 프로젝트 수행 계획
-  &nbsp;&nbsp;&nbsp; <span class="active">03&nbsp; 취약점 진단 결과</span>
-  &nbsp;&nbsp;&nbsp; 04&nbsp; 중간발표 이후 계획 및 목표</span>
-  <strong>{_e(slide)}</strong>
-</div>""")
 
 
 def _metric(label: str, value: str, note: str, tone: str = "") -> str:
@@ -214,7 +198,6 @@ def render_overview(df: pd.DataFrame) -> None:
         _render('<div class="ppt-card ppt-panel"><h2>위험도별 취약점 현황</h2>'
                 + _vertical_chart(severity_items, max_count * 1.2)
                 + f'<div class="ppt-chart-note">{_e(note)}</div></div>')
-    footer(13)
 
 
 def _grade(df: pd.DataFrame) -> tuple[str, float | None]:
@@ -286,7 +269,6 @@ def render_cloud(df: pd.DataFrame) -> None:
             for name, group in groups]
     with right:
         _render(_progress_card("분류별 취약 항목" if group_col == "분류" else "중요도별 취약 항목", rows))
-    footer(15)
 
 
 def render_infra(df: pd.DataFrame) -> None:
@@ -333,7 +315,6 @@ def render_infra(df: pd.DataFrame) -> None:
         _render(left_card)
     with right:
         _render(right_card)
-    footer(16)
 
 
 def render_web(df: pd.DataFrame) -> None:
@@ -354,7 +335,6 @@ def render_web(df: pd.DataFrame) -> None:
                              f"{len(groups)}개 사이트 · 사이트별 점검 항목"))
     with right:
         _render(_progress_card("사이트별 취약 항목", rows))
-    footer(24)
 
 
 def render_target_detail(df: pd.DataFrame) -> None:
@@ -366,6 +346,16 @@ def render_target_detail(df: pd.DataFrame) -> None:
     na = int((df["최초 진단 결과"] == "N/A").sum())
     grade, _ = _grade(df)
     page_heading(f"{target} 상세 결과", f"{domain} · {len(df)}개 항목 중 취약 {vulnerable}건 · {grade} 등급")
+    if "보고서" in df.columns:
+        sources = [Path(path) for path in df["보고서"].dropna().unique() if str(path).strip()]
+        for source in sources:
+            try:
+                saved = datetime.fromtimestamp(source.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+                st.caption(f"현재 결과 출처: {source.name} · 마지막 저장 {saved} · 읽기 전용")
+            except OSError:
+                st.caption(f"현재 결과 출처: {source.name} · 파일 상태 확인 불가")
+    else:
+        st.caption("현재 선택한 데이터에서 계산한 결과입니다.")
 
     group_col = "분류" if "분류" in df.columns else "중요도"
     chart_data = df.copy()
@@ -385,9 +375,5 @@ def render_target_detail(df: pd.DataFrame) -> None:
     columns = [name for name in ("분류", "항목코드", "항목명", "중요도", "최초 진단 결과", "판정 근거")
                if name in df.columns]
     st.dataframe(df[columns], hide_index=True, width="stretch")
-    if "보고서" in df.columns:
-        sources = [Path(path).name for path in df["보고서"].dropna().unique() if str(path).strip()]
-        if sources:
-            st.caption("출처: " + ", ".join(sources) + " · 원본 읽기 전용")
     if "판정 근거" in df.columns and df["판정 근거"].astype(str).str.contains("양호로 간주", regex=False).any():
         st.caption("Word 보고서는 취약 항목 목록만 명시합니다. 목록에 없는 점검 항목은 양호로 간주한 값입니다.")

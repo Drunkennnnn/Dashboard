@@ -214,7 +214,7 @@ with tab_items:
 
 # ── 일정 ──
 with tab_plan:
-    presentation_ui.page_heading("프로젝트 수행 일정")
+    presentation_ui.page_heading("프로젝트 수행 일정 (WBS)")
     wbs_ui.render_schedule(BASE)
 
 # ── AI 분석 ──

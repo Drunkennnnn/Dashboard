@@ -35,25 +35,23 @@ def read_wbs(path: Path) -> pd.DataFrame:
             phase, task, detail, owner, state, progress, start, end = values
             if phase is not None and str(phase).strip():
                 current_phase = str(phase).strip()
-            if not task or not start or not end:
+            if not task:
                 continue
             start_date, end_date = pd.to_datetime(start, errors="coerce"), pd.to_datetime(end, errors="coerce")
-            if pd.isna(start_date) or pd.isna(end_date):
-                continue
             amount = pd.to_numeric(progress, errors="coerce")
-            percent = max(0.0, min(100.0, float(amount) * (100 if amount <= 1 else 1))) if pd.notna(amount) else 0.0
+            percent = float(amount) * (100 if amount <= 1 else 1) if pd.notna(amount) else None
             records.append({
                 "단계": current_phase,
                 "주요 업무": str(task).strip(),
                 "세부 업무": str(detail or "").strip(),
                 "담당자": str(owner or "").strip(),
-                "상태": str(state or "대기").strip(),
+                "상태": str(state or "").strip(),
                 "진척률": percent,
                 "시작": start_date,
                 "종료": end_date,
             })
         if not records:
-            raise ValueError("날짜가 있는 WBS 업무를 찾을 수 없습니다.")
+            raise ValueError("WBS 업무를 찾을 수 없습니다.")
         return pd.DataFrame.from_records(records)
     finally:
         book.close()

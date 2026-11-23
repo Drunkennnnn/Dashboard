@@ -118,6 +118,28 @@ def apply_theme() -> None:
                     color:var(--grade-color); background:var(--pill-bg);
                     font-size:.91rem; font-weight:800; }
   .ppt-infra-count { color:var(--ppt-muted); font-size:.87rem; white-space:nowrap; }
+  .ppt-page-heading.compact { margin:0 0 1rem; }
+  .ppt-page-heading.compact h1 { font-size:2rem; font-weight:650; letter-spacing:-.025em; }
+  .ppt-page-heading.compact p { font-size:1rem; font-weight:500; }
+  .ppt-detail-left.compact, .ppt-detail-right.compact { min-height:0; padding:18px 22px; }
+  .ppt-detail-left.compact .ppt-kicker { margin-bottom:8px; font-size:.86rem; }
+  .ppt-detail-left.compact .ppt-grade-line { gap:14px; }
+  .ppt-detail-left.compact .ppt-grade-badge { width:72px; height:72px; border-radius:14px;
+                                            font-size:2.25rem; font-weight:700; }
+  .ppt-detail-left.compact .ppt-grade-name { font-size:1.25rem; font-weight:650; }
+  .ppt-detail-left.compact .ppt-grade-rate-label { font-size:.84rem; }
+  .ppt-detail-left.compact .ppt-grade-rate { font-size:1.45rem; font-weight:700; }
+  .ppt-detail-left.compact .ppt-divider { margin:14px 0 10px; }
+  .ppt-detail-left.compact .ppt-summary-row { margin:7px 0; font-size:.95rem; }
+  .ppt-detail-left.compact .ppt-summary-row .count { font-size:1.05rem; font-weight:700; }
+  .ppt-detail-left.compact .ppt-small-note { margin-top:13px; font-size:.82rem; }
+  .ppt-detail-right.compact .ppt-detail-title { margin-bottom:12px; font-size:1.18rem; font-weight:700; }
+  .ppt-detail-right.compact .ppt-legend { margin:0 0 16px; font-size:.83rem; }
+  .ppt-detail-right.compact .ppt-progress-row { margin-bottom:14px; }
+  .ppt-detail-right.compact .ppt-progress-head { margin-bottom:6px; }
+  .ppt-detail-right.compact .ppt-progress-label { font-size:.98rem; font-weight:600; }
+  .ppt-detail-right.compact .ppt-progress-count { font-size:.84rem; }
+  .ppt-detail-right.compact .ppt-track { height:8px; border-radius:4px; overflow:hidden; }
   @media (max-width:950px) {
     [data-testid="stMainBlockContainer"] { padding:1.3rem 1rem 3rem; }
     .ppt-page-heading h1 { font-size:2.15rem; }
@@ -130,9 +152,10 @@ def apply_theme() -> None:
 """)
 
 
-def page_heading(title: str, subtitle: str = "") -> None:
+def page_heading(title: str, subtitle: str = "", compact: bool = False) -> None:
     description = f"<p>{_e(subtitle)}</p>" if subtitle else ""
-    _render(f'<div class="ppt-page-heading"><h1>{_e(title)}</h1>{description}</div>')
+    style = " compact" if compact else ""
+    _render(f'<div class="ppt-page-heading{style}"><h1>{_e(title)}</h1>{description}</div>')
 
 
 def _metric(label: str, value: str, note: str, tone: str = "") -> str:
@@ -210,20 +233,22 @@ def _summary_row(label: str, count: int, color: str) -> str:
             f'<span>{_e(label)}</span><span class="count">{count:,}</span></div>')
 
 
-def _grade_panel(df: pd.DataFrame, rows: list[tuple[str, int, str]], note: str) -> str:
+def _grade_panel(df: pd.DataFrame, rows: list[tuple[str, int, str]], note: str,
+                 compact: bool = False) -> str:
     grade, rate = _grade(df)
     badge = GRADE_COLORS[grade]
     summary = "".join(_summary_row(*row) for row in rows)
     rate_text = (f'<div class="ppt-grade-rate-label">양호율</div>'
                  f'<div class="ppt-grade-rate">{rate:.1f}%</div>' if rate is not None else "")
-    return (f'<div class="ppt-card ppt-detail-left"><div class="ppt-kicker">등급</div>'
+    style = " compact" if compact else ""
+    return (f'<div class="ppt-card ppt-detail-left{style}"><div class="ppt-kicker">등급</div>'
             f'<div class="ppt-grade-line"><div class="ppt-grade-badge" style="--grade-color:{badge}">{grade}</div>'
             f'<div><div class="ppt-grade-name">{GRADE_NAMES[grade]}</div>{rate_text}</div></div>'
             f'<div class="ppt-divider"></div>{summary}'
             f'<div class="ppt-small-note">{_e(note)}</div></div>')
 
 
-def _progress_card(title: str, rows: list[tuple[str, int, int]]) -> str:
+def _progress_card(title: str, rows: list[tuple[str, int, int]], compact: bool = False) -> str:
     body = []
     for label, vulnerable, total in rows:
         width = max(0, min(100, vulnerable / total * 100)) if total else 0
@@ -235,7 +260,8 @@ def _progress_card(title: str, rows: list[tuple[str, int, int]]) -> str:
             f'<div class="ppt-track"><div class="ppt-fill" '
             f'style="--fill-width:{width:.1f}%;--fill-color:#bf3b2b"></div></div></div>'
         )
-    return (f'<div class="ppt-card ppt-detail-right"><div class="ppt-detail-title">{_e(title)}</div>'
+    style = " compact" if compact else ""
+    return (f'<div class="ppt-card ppt-detail-right{style}"><div class="ppt-detail-title">{_e(title)}</div>'
             '<div class="ppt-legend"><span><i class="ppt-key" style="--key-color:#bf3b2b"></i>취약</span>'
             '<span><i class="ppt-key" style="--key-color:#ddd3c6"></i>그 외</span></div>'
             + "".join(body) + '</div>')
@@ -345,7 +371,8 @@ def render_target_detail(df: pd.DataFrame) -> None:
     good = int((df["최초 진단 결과"] == "양호").sum())
     na = int((df["최초 진단 결과"] == "N/A").sum())
     grade, _ = _grade(df)
-    page_heading(f"{target} 상세 결과", f"{domain} · {len(df)}개 항목 중 취약 {vulnerable}건 · {grade} 등급")
+    page_heading(f"{target} 상세 결과", f"{domain} · {len(df)}개 항목 중 취약 {vulnerable}건 · {grade} 등급",
+                 compact=True)
     if "보고서" in df.columns:
         sources = [Path(path) for path in df["보고서"].dropna().unique() if str(path).strip()]
         for source in sources:
@@ -367,9 +394,10 @@ def render_target_detail(df: pd.DataFrame) -> None:
         _render(_grade_panel(df, [("취약", vulnerable, "#bf3b2b"),
                                   ("양호", good, "#6f9953"),
                                   ("N/A", na, "#ddd3c6")],
-                             f"{domain} · {target} · {len(df)}개 점검 항목"))
+                             f"{domain} · {target} · {len(df)}개 점검 항목", compact=True))
     with right:
-        _render(_progress_card("분류별 취약 항목" if group_col == "분류" else "중요도별 취약 항목", rows))
+        _render(_progress_card("분류별 취약 항목" if group_col == "분류" else "중요도별 취약 항목",
+                               rows, compact=True))
 
     st.subheader("진단 항목별 결과")
     columns = [name for name in ("분류", "항목코드", "항목명", "중요도", "최초 진단 결과", "판정 근거")

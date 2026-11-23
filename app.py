@@ -15,6 +15,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 import core
+import presentation_ui
 
 BASE = Path(__file__).parent
 load_dotenv(BASE / ".env", override=False)
@@ -22,7 +23,8 @@ C_FIRST, C_AFTER = "#2a78d6", "#eb6834"           # 최초 진단 / 이행 점�
 C_STATUS = {"조치 완료": "#0ca30c", "미조치": "#d03b3b", "미점검": "#898781"}
 PHASES = ["최초 진단", "이행 점검"]
 
-st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide", initial_sidebar_state="collapsed")
+presentation_ui.apply_theme()
 
 
 # ───────────────────────── 데이터 ─────────────────────────
@@ -84,19 +86,29 @@ if not get_api_key():
 model = st.sidebar.text_input("모델", os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
 
 # ───────────────────────── 본문 ─────────────────────────
-st.title("취약점 진단 프로젝트 대시보드")
 if is_sample:
-    st.warning("지금은 **예시 데이터**입니다. 실제 수치가 아닙니다. 사이드바에서 파일을 올리거나 data/findings.csv를 교체하세요.")
+    st.sidebar.caption("현재 예시 데이터입니다. 실제 결과 파일을 업로드해 수치를 확인하세요.")
 if df.empty:
     st.info("선택한 영역에 데이터가 없습니다.")
     st.stop()
 
 dom_sum = core.summarize(df, "영역", sev_w)
 tgt_sum = core.summarize(df, "대상", sev_w)
-tab_over, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["개요", "등급", "취약 항목", "일정", "AI 분석"])
+tab_over, tab_cloud, tab_infra, tab_web, tab_remediation, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["전체 결과", "Cloud", "Infra", "WEB", "이행 현황", "등급", "취약 항목", "일정", "AI 분석"])
 
-# ── 개요 ──
+# ── 발표자료와 같은 진단 결과 화면 ──
 with tab_over:
+    presentation_ui.render_overview(df)
+with tab_cloud:
+    presentation_ui.render_cloud(df)
+with tab_infra:
+    presentation_ui.render_infra(df)
+with tab_web:
+    presentation_ui.render_web(df)
+
+# ── 이행 현황 ──
+with tab_remediation:
+    presentation_ui.page_heading("이행 점검 현황")
     first_v = int(dom_sum["최초 취약"].sum())
     done = int(dom_sum["조치 완료"].sum())
     left = int(dom_sum["미조치"].sum() + dom_sum["미점검"].sum())
@@ -141,6 +153,7 @@ with tab_over:
 
 # ── 등급 ──
 with tab_grade:
+    presentation_ui.page_heading("등급 변화")
     st.caption("등급표: A 양호 80% 이상 / B 보통 50~80% 미만 / C 취약 50% 미만. "
                "가중 양호율 = 양호 항목 가중치 합 ÷ (양호+취약) 항목 가중치 합, N/A 제외. 가중치는 사이드바에서 조정합니다.")
     o_first = core.overall_rate(dom_sum, "최초 가중 양호율(%)", dom_w)
@@ -177,6 +190,7 @@ with tab_grade:
 
 # ── 취약 항목 ──
 with tab_items:
+    presentation_ui.page_heading("취약 항목")
     vuln = df[df["최초 진단 결과"] == "취약"]
     f = st.columns([2, 2, 2, 3])
     s_tgt = f[0].multiselect("대상", list(vuln["대상"].unique()))
@@ -200,6 +214,7 @@ with tab_items:
 
 # ── 일정 ──
 with tab_plan:
+    presentation_ui.page_heading("프로젝트 수행 일정")
     sched_path = BASE / "data" / "schedule.csv"
     if not sched_path.exists():
         st.info("data/schedule.csv가 없습니다. (열: 단계, 시작, 종료)")
@@ -224,6 +239,7 @@ with tab_plan:
 
 # ── AI 분석 ──
 with tab_ai:
+    presentation_ui.page_heading("AI 분석")
     key = get_api_key()
     if not key:
         st.info("OpenAI API 키가 없습니다. 사이드바에 입력하거나 .streamlit/secrets.toml에 OPENAI_API_KEY를 넣으세요.")

@@ -1,26 +1,31 @@
 """취약점 진단 프로젝트 대시보드 (Streamlit).
 
 실행:  streamlit run app.py
-데이터: data/findings.csv, data/schedule.csv (지금은 예시 데이터)
+데이터: 산출물/보고서/결과 보고서, 산출물/취약점진단_WBS.xlsx
 """
 from __future__ import annotations
 
-import datetime as dt
 import os
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from dotenv import load_dotenv
 
 import core
+import presentation_ui
+import report_data
+import wbs_ui
 
 BASE = Path(__file__).parent
+load_dotenv(BASE / ".env", override=False)
 C_FIRST, C_AFTER = "#2a78d6", "#eb6834"           # 최초 진단 / 이행 점검
 C_STATUS = {"조치 완료": "#0ca30c", "미조치": "#d03b3b", "미점검": "#898781"}
 PHASES = ["최초 진단", "이행 점검"]
 
-st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide", initial_sidebar_state="collapsed")
+presentation_ui.apply_theme()
 
 
 # ───────────────────────── 데이터 ─────────────────────────
@@ -31,12 +36,39 @@ def read_table(path_or_bytes, name: str) -> pd.DataFrame:
     return pd.read_csv(path_or_bytes)
 
 
-def load_findings() -> tuple[pd.DataFrame, bool]:
+@st.cache_data
+def read_reports(path: str, signature: tuple) -> pd.DataFrame:
+    """Cache parsed results until a source report is saved again."""
+    return report_data.load_reports(Path(path))
+
+
+def report_root() -> Path:
+    configured = os.environ.get("REPORTS_PATH")
+    path = Path(configured) if configured else BASE.parent / "산출물" / "보고서" / "결과 보고서"
+    return path if path.is_absolute() else BASE / path
+
+
+def load_findings() -> tuple[pd.DataFrame, bool, Path | None, tuple | None]:
     up = st.sidebar.file_uploader("진단 결과 파일 (CSV / Excel)", type=["csv", "xlsx", "xlsm"],
                                   help="필수 열: " + ", ".join(core.REQUIRED_COLS))
     if up is not None:
-        return core.normalize(read_table(up, up.name)), False
-    return core.normalize(read_table(BASE / "data" / "findings.csv", "findings.csv")), True
+        return core.normalize(read_table(up, up.name)), False, None, None
+    root = report_root()
+    if root.is_dir():
+        signature = report_data.report_signature(root)
+        return core.normalize(read_reports(str(root), signature)), False, root, signature
+    return core.normalize(read_table(BASE / "data" / "findings.csv", "findings.csv")), True, None, None
+
+
+@st.fragment(run_every="15s")
+def watch_reports(root: Path, signature: tuple) -> None:
+    """Refresh all result pages after the user saves a local source report."""
+    try:
+        if report_data.report_signature(root) != signature:
+            st.rerun(scope="app")
+    except (FileNotFoundError, OSError):
+        # A report may briefly disappear while an editor replaces its saved file.
+        pass
 
 
 def get_api_key() -> str | None:
@@ -57,10 +89,13 @@ def ask_openai(messages: list[dict], model: str, key: str) -> str:
 # ───────────────────────── 사이드바 ─────────────────────────
 st.sidebar.header("데이터")
 try:
-    df_all, is_sample = load_findings()
+    df_all, is_sample, reports_root, reports_signature = load_findings()
 except Exception as e:  # 열 이름이 다르거나 파일이 깨진 경우
     st.error(f"데이터를 읽지 못했습니다: {e}")
     st.stop()
+if reports_root is not None and reports_signature is not None:
+    watch_reports(reports_root, reports_signature)
+    st.sidebar.caption("로컬 결과보고서 연동 · 저장 후 약 15초 이내 갱신 · 원본 읽기 전용")
 
 st.sidebar.header("필터")
 domains = [d for d in core.DOMAIN_ORDER if d in set(df_all["영역"])] + \
@@ -82,19 +117,37 @@ if not get_api_key():
 model = st.sidebar.text_input("모델", os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
 
 # ───────────────────────── 본문 ─────────────────────────
-st.title("취약점 진단 프로젝트 대시보드")
 if is_sample:
-    st.warning("지금은 **예시 데이터**입니다. 실제 수치가 아닙니다. 사이드바에서 파일을 올리거나 data/findings.csv를 교체하세요.")
+    st.sidebar.caption("현재 예시 데이터입니다. 실제 결과 파일을 업로드해 수치를 확인하세요.")
 if df.empty:
     st.info("선택한 영역에 데이터가 없습니다.")
     st.stop()
 
 dom_sum = core.summarize(df, "영역", sev_w)
 tgt_sum = core.summarize(df, "대상", sev_w)
-tab_over, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["개요", "등급", "취약 항목", "일정", "AI 분석"])
+tab_over, tab_remediation, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["전체 결과", "이행 현황", "등급", "취약 항목", "일정", "AI 분석"])
 
-# ── 개요 ──
+# ── 발표자료와 같은 진단 결과 화면 ──
 with tab_over:
+    sub_over, sub_cloud, sub_infra, sub_web, sub_target = st.tabs(["종합", "Cloud", "Infra", "WEB", "진단 대상 상세"])
+    with sub_over:
+        presentation_ui.render_overview(df)
+    with sub_cloud:
+        presentation_ui.render_cloud(df)
+    with sub_infra:
+        presentation_ui.render_infra(df)
+    with sub_web:
+        presentation_ui.render_web(df)
+    with sub_target:
+        targets = list(df.groupby(["영역", "대상"], sort=False))
+        selected = st.selectbox("진단 대상", range(len(targets)),
+                                format_func=lambda index: f"{targets[index][0][0]} · {targets[index][0][1]}")
+        if selected is not None:
+            presentation_ui.render_target_detail(targets[selected][1])
+
+# ── 이행 현황 ──
+with tab_remediation:
+    presentation_ui.page_heading("이행 점검 현황")
     first_v = int(dom_sum["최초 취약"].sum())
     done = int(dom_sum["조치 완료"].sum())
     left = int(dom_sum["미조치"].sum() + dom_sum["미점검"].sum())
@@ -139,6 +192,7 @@ with tab_over:
 
 # ── 등급 ──
 with tab_grade:
+    presentation_ui.page_heading("등급 변화")
     st.caption("등급표: A 양호 80% 이상 / B 보통 50~80% 미만 / C 취약 50% 미만. "
                "가중 양호율 = 양호 항목 가중치 합 ÷ (양호+취약) 항목 가중치 합, N/A 제외. 가중치는 사이드바에서 조정합니다.")
     o_first = core.overall_rate(dom_sum, "최초 가중 양호율(%)", dom_w)
@@ -175,6 +229,7 @@ with tab_grade:
 
 # ── 취약 항목 ──
 with tab_items:
+    presentation_ui.page_heading("취약 항목")
     vuln = df[df["최초 진단 결과"] == "취약"]
     f = st.columns([2, 2, 2, 3])
     s_tgt = f[0].multiselect("대상", list(vuln["대상"].unique()))
@@ -198,30 +253,12 @@ with tab_items:
 
 # ── 일정 ──
 with tab_plan:
-    sched_path = BASE / "data" / "schedule.csv"
-    if not sched_path.exists():
-        st.info("data/schedule.csv가 없습니다. (열: 단계, 시작, 종료)")
-    else:
-        sc = pd.read_csv(sched_path, parse_dates=["시작", "종료"])
-        today = pd.Timestamp(dt.date.today())
-        sc["상태"] = ["완료" if e < today else ("예정" if s > today else "진행 중") for s, e in zip(sc["시작"], sc["종료"])]
-        sc["종료_표시"] = sc["종료"] + pd.Timedelta(days=1)  # 종료일 하루를 막대에 포함
-        states = ["완료", "진행 중", "예정"]
-        bars = alt.Chart(sc).mark_bar(cornerRadius=4, height=18).encode(
-            y=alt.Y("단계:N", sort=list(sc["단계"]), title=None),
-            x=alt.X("시작:T", title=None, axis=alt.Axis(format="%m.%d")), x2="종료_표시:T",
-            color=alt.Color("상태:N", title=None, legend=alt.Legend(orient="top"),
-                            scale=alt.Scale(domain=states, range=["#898781", C_FIRST, "#b7d3f6"])),
-            tooltip=["단계", alt.Tooltip("시작:T", format="%Y-%m-%d"), alt.Tooltip("종료:T", format="%Y-%m-%d"), "상태"])
-        now = alt.Chart(pd.DataFrame({"오늘": [today]})).mark_rule(color="#d03b3b", strokeDash=[4, 4]).encode(x="오늘:T")
-        st.altair_chart(bars + now)
-        d_day = (sc["종료"].max() - today).days
-        st.caption(f"빨간 점선 = 오늘 · 마지막 일정({sc['단계'].iloc[-1]})까지 D-{d_day}" if d_day >= 0 else "빨간 점선 = 오늘")
-        if is_sample:
-            st.caption("일정 날짜도 예시입니다. data/schedule.csv를 실제 날짜로 고치세요.")
+    presentation_ui.page_heading("프로젝트 수행 일정 (WBS)")
+    wbs_ui.render_schedule(BASE)
 
 # ── AI 분석 ──
 with tab_ai:
+    presentation_ui.page_heading("AI 분석")
     key = get_api_key()
     if not key:
         st.info("OpenAI API 키가 없습니다. 사이드바에 입력하거나 .streamlit/secrets.toml에 OPENAI_API_KEY를 넣으세요.")

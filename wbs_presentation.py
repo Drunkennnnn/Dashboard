@@ -1,4 +1,4 @@
-"""Slide 10 style, data-driven WBS calendar grid."""
+"""Presentation-styled, data-driven WBS calendar grid."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _head_groups(rows: list[dict], key: str) -> str:
 
 def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.date,
                    settings: dict | None = None) -> str:
-    """Return an escaped slide-style calendar with one row per source task."""
+    """Return an escaped presentation-style calendar with one row per source task."""
     style = normalize_style(settings)
     calendar = _calendar_with_boundaries(calendar, schedule)
     dates = calendar["날짜"].tolist()
@@ -122,7 +122,8 @@ def build_wbs_grid(schedule: pd.DataFrame, calendar: pd.DataFrame, today: dt.dat
     detail_font = max(10, style["font_size"] - 1)
     return f"""
 <style>
-#wbs-slide {{font-family: 'Malgun Gothic', 'Noto Sans KR', sans-serif; color:#3a2b22;}}
+#wbs-slide {{font-family:"Pretendard Variable", Pretendard, -apple-system, 'Malgun Gothic',
+             'Noto Sans KR', sans-serif; color:#3a2b22; font-variant-numeric:tabular-nums;}}
 #wbs-slide .wbs-meta {{display:flex; justify-content:space-between; align-items:center; gap:16px; margin:4px 0 12px; flex-wrap:wrap;}}
 #wbs-slide .wbs-period {{font-size:17px; font-weight:650;}}
 #wbs-slide .wbs-legends {{display:flex; gap:16px; flex-wrap:wrap; color:#5d5046;}}

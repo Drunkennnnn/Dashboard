@@ -1,7 +1,7 @@
 """취약점 진단 프로젝트 대시보드 (Streamlit).
 
 실행:  streamlit run app.py
-데이터: 산출물/보고서/결과 보고서, 산출물/취약점진단_WBS.xlsx
+데이터: 사용자가 업로드한 결과보고서, 산출물/취약점진단_WBS.xlsx
 """
 from __future__ import annotations
 
@@ -24,51 +24,46 @@ C_FIRST, C_AFTER = "#2a78d6", "#eb6834"           # 최초 진단 / 이행 점�
 C_STATUS = {"조치 완료": "#0ca30c", "미조치": "#d03b3b", "미점검": "#898781"}
 PHASES = ["최초 진단", "이행 점검"]
 
-st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide", initial_sidebar_state="expanded")
 presentation_ui.apply_theme()
 
 
 # ───────────────────────── 데이터 ─────────────────────────
-@st.cache_data
-def read_table(path_or_bytes, name: str) -> pd.DataFrame:
-    if name.lower().endswith((".xlsx", ".xlsm")):
-        return pd.read_excel(path_or_bytes)
-    return pd.read_csv(path_or_bytes)
+@st.cache_data(max_entries=3)
+def read_reports(files: tuple[tuple[str, str, bytes], ...]) -> pd.DataFrame:
+    return report_data.load_uploaded_reports(files)
 
 
-@st.cache_data
-def read_reports(path: str, signature: tuple) -> pd.DataFrame:
-    """Cache parsed results until a source report is saved again."""
-    return report_data.load_reports(Path(path))
+def load_findings() -> pd.DataFrame | None:
+    uploaded = st.sidebar.file_uploader(
+        "결과보고서 업로드 (Word .docx / Excel .xlsx)",
+        type=["docx", "xlsx"],
+        accept_multiple_files=True,
+        help="결과보고서를 여러 개 선택할 수 있습니다. 업로드 후 각 파일의 보고서 유형을 확인하세요.",
+    )
+    if not uploaded:
+        return None
 
+    files = []
+    for index, up in enumerate(uploaded):
+        options = ([f"Infra/{kind}" for kind in report_data.INFRA_TYPES]
+                   if up.name.lower().endswith(".xlsx") else
+                   ["Cloud/AWS"] + [f"WEB/{site}" for site in report_data.WEB_SITES])
+        inferred = report_data.infer_report_type(up.name)
+        report_type = st.sidebar.selectbox(
+            f"{up.name} 유형", options,
+            index=options.index(inferred) if inferred in options else None,
+            placeholder="보고서 유형 선택",
+            key=f"report_type_{index}_{up.name}",
+        )
+        if report_type is None:
+            continue
+        files.append((up.name, report_type, up.getvalue()))
 
-def report_root() -> Path:
-    configured = os.environ.get("REPORTS_PATH")
-    path = Path(configured) if configured else BASE.parent / "산출물" / "보고서" / "결과 보고서"
-    return path if path.is_absolute() else BASE / path
-
-
-def load_findings() -> tuple[pd.DataFrame, bool, Path | None, tuple | None]:
-    up = st.sidebar.file_uploader("진단 결과 파일 (CSV / Excel)", type=["csv", "xlsx", "xlsm"],
-                                  help="필수 열: " + ", ".join(core.REQUIRED_COLS))
-    if up is not None:
-        return core.normalize(read_table(up, up.name)), False, None, None
-    root = report_root()
-    if root.is_dir():
-        signature = report_data.report_signature(root)
-        return core.normalize(read_reports(str(root), signature)), False, root, signature
-    return core.normalize(read_table(BASE / "data" / "findings.csv", "findings.csv")), True, None, None
-
-
-@st.fragment(run_every="15s")
-def watch_reports(root: Path, signature: tuple) -> None:
-    """Refresh all result pages after the user saves a local source report."""
-    try:
-        if report_data.report_signature(root) != signature:
-            st.rerun(scope="app")
-    except (FileNotFoundError, OSError):
-        # A report may briefly disappear while an editor replaces its saved file.
-        pass
+    if len(files) != len(uploaded):
+        st.sidebar.warning("모든 파일의 보고서 유형을 선택하세요.")
+        return None
+    return core.normalize(read_reports(tuple(files)))
 
 
 def get_api_key() -> str | None:
@@ -89,13 +84,14 @@ def ask_openai(messages: list[dict], model: str, key: str) -> str:
 # ───────────────────────── 사이드바 ─────────────────────────
 st.sidebar.header("데이터")
 try:
-    df_all, is_sample, reports_root, reports_signature = load_findings()
+    df_all = load_findings()
 except Exception as e:  # 열 이름이 다르거나 파일이 깨진 경우
     st.error(f"데이터를 읽지 못했습니다: {e}")
     st.stop()
-if reports_root is not None and reports_signature is not None:
-    watch_reports(reports_root, reports_signature)
-    st.sidebar.caption("로컬 결과보고서 연동 · 저장 후 약 15초 이내 갱신 · 원본 읽기 전용")
+if df_all is None:
+    st.info("왼쪽 사이드바에서 Word(.docx) 또는 Excel(.xlsx) 결과보고서를 업로드하세요.")
+    st.stop()
+st.sidebar.caption(f"업로드한 보고서 반영 · 진단 항목 {len(df_all):,}건")
 
 st.sidebar.header("필터")
 domains = [d for d in core.DOMAIN_ORDER if d in set(df_all["영역"])] + \
@@ -117,8 +113,6 @@ if not get_api_key():
 model = st.sidebar.text_input("모델", os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
 
 # ───────────────────────── 본문 ─────────────────────────
-if is_sample:
-    st.sidebar.caption("현재 예시 데이터입니다. 실제 결과 파일을 업로드해 수치를 확인하세요.")
 if df.empty:
     st.info("선택한 영역에 데이터가 없습니다.")
     st.stop()

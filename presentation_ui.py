@@ -37,7 +37,7 @@ def apply_theme() -> None:
   :root { --ppt-bg:#fcfaf5; --ppt-card:#f4eee4; --ppt-ink:#3d2b1f;
           --ppt-muted:#8b7b6e; --ppt-red:#bf3b2b; --ppt-orange:#d98a1f;
           --ppt-track:#ddd3c6; }
-  html, body, [class*="st-"] { font-family:"맑은 고딕", "Malgun Gothic", sans-serif; }
+  html, body { font-family:"맑은 고딕", "Malgun Gothic", sans-serif; }
   [data-testid="stAppViewContainer"], [data-testid="stHeader"] { background:var(--ppt-bg); }
   [data-testid="stMainBlockContainer"] { max-width:1540px; padding:2.2rem 3.3rem 4rem; }
   [data-testid="stSidebar"] { background:var(--ppt-card); }

@@ -1,7 +1,6 @@
 """취약점 진단 프로젝트 대시보드 (Streamlit).
 
 실행:  streamlit run app.py
-데이터: 사용자가 업로드한 결과보고서, 산출물/취약점진단_WBS.xlsx
 """
 from __future__ import annotations
 
@@ -11,86 +10,140 @@ from pathlib import Path
 import altair as alt
 import pandas as pd
 import streamlit as st
-from dotenv import load_dotenv
+
+import importlib
 
 import core
 import presentation_ui
 import report_data
-import wbs_ui
+
+# Streamlit은 app.py만 다시 실행하고, 한 번 불러온 다른 파일(report_data.py, core.py)은
+# 예전 내용을 계속 기억해 둔다 → 실행할 때마다 새로 읽어 와서 고친 내용이 바로 반영되게 한다.
+core = importlib.reload(core)
+report_data = importlib.reload(report_data)
 
 BASE = Path(__file__).parent
-load_dotenv(BASE / ".env", override=False)
 C_FIRST, C_AFTER = "#2a78d6", "#eb6834"           # 최초 진단 / 이행 점검
 C_STATUS = {"조치 완료": "#0ca30c", "미조치": "#d03b3b", "미점검": "#898781"}
+C_AI = {core.AI_MATCH_VULN: "#0ca30c", core.AI_MISSED: "#d03b3b", core.AI_EXTRA: "#e8a317"}   # AI 비교
 PHASES = ["최초 진단", "이행 점검"]
 
 st.set_page_config(page_title="취약점 진단 프로젝트 대시보드", page_icon="🛡️", layout="wide", initial_sidebar_state="expanded")
 presentation_ui.apply_theme()
 
+# set_page_config 는 Streamlit 화면 명령 중 가장 먼저 와야 하므로, 파일 확인은 그 뒤에 한다
+if not hasattr(report_data, "load_uploaded_reports") or not hasattr(report_data, "PHASES"):
+    st.error("report_data.py 내용이 올바르지 않습니다(예전 파일이거나 다른 파일 내용이 들어 있음). "
+             "아래 경로의 파일을 새 report_data.py로 바꿔 주세요.\n\n"
+             f"`{report_data.__file__}`")
+    st.stop()
+
 
 # ───────────────────────── 데이터 ─────────────────────────
 @st.cache_data(max_entries=3)
-def read_reports(files: tuple[tuple[str, str, bytes], ...]) -> pd.DataFrame:
+def read_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFrame:
     return report_data.load_uploaded_reports(files)
 
 
-def load_findings() -> pd.DataFrame | None:
+@st.cache_data(max_entries=3)
+def read_ai_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFrame:
+    return report_data.load_ai_reports(files)
+
+
+def clear_uploads() -> None:
+    """업로드한 파일을 모두 지운다.
+
+    Streamlit 업로드 칸은 코드로 비울 수 없어서, 업로드 칸의 key(이름표)를 새 번호로 바꿔
+    빈 업로드 칸을 새로 만든다. 파일마다 골라 둔 단계·유형·AI 이름 입력값도 함께 지운다.
+    """
+    old_gen = st.session_state.get("uploader_gen", 0)
+    st.session_state["uploader_gen"] = old_gen + 1
+    for key in [k for k in st.session_state
+                if k.startswith(("report_type_", "report_phase_", "ai_name_")) or k == f"uploader_{old_gen}"]:
+        del st.session_state[key]
+    read_reports.clear()                      # 읽어 둔 보고서 내용(캐시)도 비우기
+    read_ai_reports.clear()
+    st.session_state["_rerun_after_clear"] = True   # 아래 try 밖에서 화면을 처음부터 다시 그린다
+
+
+def load_findings() -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """(최초·이행 진단 표, AI 진단 긴 표) 를 돌려준다. 아직 준비가 안 됐으면 None."""
     uploaded = st.sidebar.file_uploader(
         "결과보고서 업로드 (Word .docx / Excel .xlsx)",
         type=["docx", "xlsx"],
         accept_multiple_files=True,
-        help="결과보고서를 여러 개 선택할 수 있습니다. 업로드 후 각 파일의 보고서 유형을 확인하세요.",
+        help="최초 진단·이행점검·AI 진단 보고서를 함께 올릴 수 있습니다. "
+             "업로드 후 각 파일의 보고서 단계와 유형을 확인하세요.",
+        key=f"uploader_{st.session_state.get('uploader_gen', 0)}",
     )
     if not uploaded:
         return None
 
-    files = []
+    # 업로드 칸 바로 아래 왼쪽(+ 버튼 반대편)에 전체 삭제 버튼
+    if st.sidebar.button(f"🗑 전체 삭제 ({len(uploaded)}개)",
+                         help="업로드한 결과보고서를 모두 지웁니다."):
+        clear_uploads()
+        return None
+
+    files, ai_files, ready = [], [], True
     for index, up in enumerate(uploaded):
+        st.sidebar.markdown(f"**{up.name}**")
+        phase = st.sidebar.radio(
+            "보고서 단계", report_data.PHASES,
+            index=report_data.PHASES.index(report_data.infer_phase(up.name)),
+            horizontal=True,
+            key=f"report_phase_{index}_{up.name}",
+        )
         options = ([f"Infra/{kind}" for kind in report_data.INFRA_TYPES]
                    if up.name.lower().endswith(".xlsx") else
                    ["Cloud/AWS"] + [f"WEB/{site}" for site in report_data.WEB_SITES])
         inferred = report_data.infer_report_type(up.name)
+        if inferred not in options and phase == report_data.PHASE_AI and report_data.AI_DEFAULT_TYPE in options:
+            inferred = report_data.AI_DEFAULT_TYPE       # AI 진단은 기본으로 사용자 쇼핑몰
         report_type = st.sidebar.selectbox(
-            f"{up.name} 유형", options,
+            "보고서 유형", options,
             index=options.index(inferred) if inferred in options else None,
             placeholder="보고서 유형 선택",
             key=f"report_type_{index}_{up.name}",
         )
+        if phase == report_data.PHASE_AI:
+            ai_name = st.sidebar.text_input(
+                "AI 이름", report_data.infer_ai_name(up.name),
+                key=f"ai_name_{index}_{up.name}",
+                help="비교 화면에 표시할 이름입니다 (예: Claude, GPT, Gemini). AI마다 다르게 적어 주세요.")
         if report_type is None:
+            ready = False
             continue
-        files.append((up.name, report_type, up.getvalue()))
+        if phase == report_data.PHASE_AI:
+            ai_files.append((up.name, report_type, ai_name, up.getvalue()))
+        else:
+            files.append((up.name, report_type, phase, up.getvalue()))
 
-    if len(files) != len(uploaded):
+    if not ready:
         st.sidebar.warning("모든 파일의 보고서 유형을 선택하세요.")
         return None
-    return core.normalize(read_reports(tuple(files)))
 
-
-def get_api_key() -> str | None:
-    """우선순위: .streamlit/secrets.toml → 환경 변수 → 사이드바 입력."""
-    try:
-        key = st.secrets["OPENAI_API_KEY"]
-    except Exception:
-        key = None
-    return key or os.environ.get("OPENAI_API_KEY") or st.session_state.get("api_key_input") or None
-
-
-def ask_openai(messages: list[dict], model: str, key: str) -> str:
-    from openai import OpenAI  # 설치 안 된 환경에서도 나머지 탭은 뜨도록 여기서 import
-    resp = OpenAI(api_key=key).chat.completions.create(model=model, messages=messages)
-    return resp.choices[0].message.content or ""
-
+    n_first = sum(1 for f in files if f[2] == report_data.PHASE_FIRST)
+    n_after = sum(1 for f in files if f[2] == report_data.PHASE_AFTER)
+    st.sidebar.caption(f"최초 진단 {n_first}개 · 이행점검 {n_after}개 · AI 진단 {len(ai_files)}개")
+    if n_after == 0:
+        st.sidebar.info("이행점검 결과보고서가 없어 최초 취약 항목은 모두 '미점검'으로 표시됩니다.")
+    return core.normalize(read_reports(tuple(files))), read_ai_reports(tuple(ai_files))
 
 # ───────────────────────── 사이드바 ─────────────────────────
 st.sidebar.header("데이터")
 try:
-    df_all = load_findings()
+    loaded = load_findings()
 except Exception as e:  # 열 이름이 다르거나 파일이 깨진 경우
     st.error(f"데이터를 읽지 못했습니다: {e}")
     st.stop()
-if df_all is None:
-    st.info("왼쪽 사이드바에서 Word(.docx) 또는 Excel(.xlsx) 결과보고서를 업로드하세요.")
+if st.session_state.pop("_rerun_after_clear", False):
+    st.rerun()   # 빈 업로드 칸으로 화면 전체를 처음부터 다시 그려, 올렸던 파일 목록을 완전히 없앤다
+if loaded is None:
+    st.info("왼쪽 사이드바에서 Word(.docx) 또는 Excel(.xlsx) 결과보고서를 업로드하세요. "
+            "최초 진단 결과보고서와 이행점검 결과보고서를 함께 올리면 이행 현황이 계산됩니다.")
     st.stop()
+df_all, ai_all = loaded
 st.sidebar.caption(f"업로드한 보고서 반영 · 진단 항목 {len(df_all):,}건")
 
 st.sidebar.header("필터")
@@ -106,12 +159,6 @@ sev_w = {s: st.sidebar.number_input(f"중요도 {s}", 0.0, 10.0, v, 0.5, key=f"s
 st.sidebar.caption("진단 영역")
 dom_w = {d: st.sidebar.number_input(d, 0.0, 10.0, 1.0, 0.5, key=f"dom_{d}") for d in domains}
 
-st.sidebar.header("AI 설정")
-if not get_api_key():
-    st.sidebar.text_input("OpenAI API 키", type="password", key="api_key_input",
-                          help="secrets.toml 또는 환경 변수 OPENAI_API_KEY로 넣어 두면 이 칸은 사라집니다.")
-model = st.sidebar.text_input("모델", os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
-
 # ───────────────────────── 본문 ─────────────────────────
 if df.empty:
     st.info("선택한 영역에 데이터가 없습니다.")
@@ -119,7 +166,8 @@ if df.empty:
 
 dom_sum = core.summarize(df, "영역", sev_w)
 tgt_sum = core.summarize(df, "대상", sev_w)
-tab_over, tab_remediation, tab_grade, tab_items, tab_plan, tab_ai = st.tabs(["전체 결과", "이행 현황", "등급", "취약 항목", "일정", "AI 분석"])
+tab_over, tab_remediation, tab_grade, tab_items, tab_ai = st.tabs(
+    ["전체 결과", "이행 현황", "등급", "취약 항목", "AI 진단"])
 
 # ── 발표자료와 같은 진단 결과 화면 ──
 with tab_over:
@@ -245,41 +293,88 @@ with tab_items:
     st.dataframe(show, hide_index=True, height=520)
     st.download_button("CSV로 내려받기", show.to_csv(index=False).encode("utf-8-sig"), "취약항목.csv", "text/csv")
 
-# ── 일정 ──
-with tab_plan:
-    presentation_ui.page_heading("프로젝트 수행 일정 (WBS)")
-    wbs_ui.render_schedule(BASE)
+# ── AI 진단: AI 보고서(여러 개)를 최초 진단(사람)과 비교 ──
+AI_MARK = {core.AI_MATCH_VULN: "✅ 취약 일치", core.AI_MATCH_GOOD: "· 양호 일치",
+           core.AI_MISSED: "❌ 놓침", core.AI_EXTRA: "⚠️ AI만 취약",
+           core.AI_EXCLUDED: "N/A", core.AI_NOT_RUN: "미진단"}
 
-# ── AI 분석 ──
 with tab_ai:
-    presentation_ui.page_heading("AI 분석")
-    key = get_api_key()
-    if not key:
-        st.info("OpenAI API 키가 없습니다. 사이드바에 입력하거나 .streamlit/secrets.toml에 OPENAI_API_KEY를 넣으세요.")
+    presentation_ui.page_heading("AI 진단 비교")
+    cmp_df = core.ai_compare(df, ai_all)
+    if cmp_df.empty:
+        st.info("AI 진단 보고서가 없습니다. 사이드바에서 AI 보고서를 올리고 **보고서 단계를 'AI 진단'**으로 고른 뒤 "
+                "**AI 이름**을 적어 주세요. 비교할 대상(사용자 쇼핑몰)의 최초 진단 보고서도 함께 올려야 합니다.")
     else:
-        system = ("너는 취약점 진단 프로젝트의 보안 컨설턴트다. 아래 대시보드 데이터만 근거로 한국어로 간결하게 답한다. "
-                  "데이터에 없는 내용은 추측하지 말고 없다고 말한다.\n\n" + core.ai_context(df, dom_sum))
-        st.caption(f"현재 필터가 적용된 집계표와 남은 취약 항목 목록이 {model} 모델로 전송됩니다.")
-        st.session_state.setdefault("chat", [])
-        b1, b2 = st.columns([1, 5])
-        prompt = None
-        if b1.button("총평 생성"):
-            prompt = "영역별 조치 현황과 등급 변화를 요약하고, 남은 취약 항목 중 우선 조치할 것을 중요도 기준으로 짚어줘."
-        if b2.button("대화 지우기"):
-            st.session_state.chat = []
-        for m in st.session_state.chat:
-            st.chat_message(m["role"]).write(m["content"])
-        prompt = st.chat_input("진단 결과에 대해 질문하세요") or prompt
-        if prompt:
-            st.chat_message("user").write(prompt)
-            st.session_state.chat.append({"role": "user", "content": prompt})
-            try:
-                with st.spinner("분석 중…"):
-                    answer = ask_openai([{"role": "system", "content": system}] + st.session_state.chat, model, key)
-            except ImportError:
-                st.error("openai 패키지가 없습니다: pip install openai")
-            except Exception as e:
-                st.error(f"OpenAI 호출 실패: {e}")
-            else:
-                st.chat_message("assistant").write(answer)
-                st.session_state.chat.append({"role": "assistant", "content": answer})
+        ai_names = list(cmp_df["AI"].unique())
+        st.caption("최초 진단(사람) 결과를 정답으로 보고 AI별 결과를 비교합니다. "
+                   "탐지율 = 사람이 찾은 취약 중 AI도 찾은 비율 · 정확도 = AI가 취약이라 한 것 중 사람도 취약으로 본 비율 · "
+                   "N/A와 AI 보고서에 없는 항목은 계산에서 뺍니다.")
+
+        # ① AI별 성적표
+        score = core.ai_summary(cmp_df, "AI")
+        k = st.columns(min(len(score), 4))
+        for i, (_, r) in enumerate(score.iterrows()):
+            fmt = lambda v: f"{v:.1f}%" if pd.notna(v) else "-"
+            k[i % len(k)].metric(r["AI"], f"탐지율 {fmt(r['탐지율(%)'])}",
+                                 f"정확도 {fmt(r['정확도(%)'])} · 놓침 {r[core.AI_MISSED]} · AI만 {r[core.AI_EXTRA]}",
+                                 delta_color="off")
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("AI별 탐지율 · 정확도 · 일치율")
+            rate_cols = ["탐지율(%)", "정확도(%)", "일치율(%)"]
+            long = score.melt("AI", rate_cols, "지표", "값")
+            base = alt.Chart(long).encode(
+                x=alt.X("AI:N", sort=ai_names, title=None, axis=alt.Axis(labelAngle=0)),
+                xOffset=alt.XOffset("지표:N", sort=rate_cols),
+                y=alt.Y("값:Q", title="%", scale=alt.Scale(domain=[0, 100])),
+                tooltip=["AI", "지표", "값"])
+            st.altair_chart(base.mark_bar(cornerRadiusEnd=4).encode(
+                color=alt.Color("지표:N", sort=rate_cols, title=None,
+                                scale=alt.Scale(domain=rate_cols, range=["#2a78d6", "#0ca30c", "#898781"]),
+                                legend=alt.Legend(orient="top"))) + base.mark_text(dy=-8, fontSize=11).encode(text="값:Q"))
+        with c2:
+            st.subheader("AI별 취약 판정 비교")
+            cats = [core.AI_MATCH_VULN, core.AI_MISSED, core.AI_EXTRA]
+            long = score.melt("AI", cats, "비교 결과", "건수")
+            long["순서"] = long["비교 결과"].map({c: i for i, c in enumerate(cats)})
+            st.altair_chart(alt.Chart(long).mark_bar(stroke="white", strokeWidth=1).encode(
+                y=alt.Y("AI:N", sort=ai_names, title=None),
+                x=alt.X("건수:Q", title="항목 수"),
+                color=alt.Color("비교 결과:N", title=None,
+                                scale=alt.Scale(domain=cats, range=[C_AI[c] for c in cats]),
+                                legend=alt.Legend(orient="top")),
+                order="순서:Q", tooltip=["AI", "비교 결과", "건수"]))
+            st.caption("'둘 다 양호' 항목은 막대에서 뺐습니다.")
+        st.dataframe(score, hide_index=True)
+
+        # ② 항목별로 AI들을 나란히 비교
+        st.subheader("항목별 비교 (AI 나란히 보기)")
+        info_cols = [c for c in ["영역", "대상", "항목코드", "항목명", "중요도", "최초 진단 결과"] if c in cmp_df.columns]
+        wide = cmp_df.pivot_table(index=info_cols, columns="AI", values="AI 비교", aggfunc="first", sort=False)
+        wide = wide.reindex(columns=ai_names).reset_index()
+        compared = wide[ai_names].isin([core.AI_MATCH_VULN, core.AI_MATCH_GOOD, core.AI_MISSED, core.AI_EXTRA])
+        found = wide[ai_names].isin([core.AI_MATCH_VULN, core.AI_EXTRA])
+        wide["취약 판정 AI 수"] = found.sum(axis=1).astype(str) + " / " + compared.sum(axis=1).astype(str)
+        wide["의견 갈림"] = wide[ai_names].isin([core.AI_MISSED, core.AI_EXTRA]).any(axis=1)
+
+        f = st.columns([3, 3, 3])
+        only_diff = f[0].toggle("사람과 다르게 본 AI가 있는 항목만", value=True, key="ai_only_diff")
+        a_sev = f[1].multiselect("중요도", core.SEVERITY_ORDER, key="ai_sev")
+        a_q = f[2].text_input("검색 (항목코드·항목명)", key="ai_q")
+        view = wide
+        if only_diff:
+            view = view[view["의견 갈림"]]
+        if a_sev:
+            view = view[view["중요도"].isin(a_sev)]
+        if a_q:
+            view = view[view["항목코드"].str.contains(a_q, case=False, regex=False) |
+                        view["항목명"].str.contains(a_q, case=False, regex=False)]
+        show = view.drop(columns=["의견 갈림"]).copy()
+        for name in ai_names:
+            show[name] = show[name].map(AI_MARK).fillna("")
+        st.caption(f"{len(show)}건 / 비교 항목 {len(wide)}건 · ✅ 취약 일치 · ❌ 놓침(사람 취약, AI 양호) · "
+                   "⚠️ AI만 취약(사람 양호, AI 취약)")
+        st.dataframe(show, hide_index=True, height=520)
+        st.download_button("CSV로 내려받기", show.to_csv(index=False).encode("utf-8-sig"),
+                           "AI진단_비교.csv", "text/csv", key="ai_csv")

@@ -17,6 +17,43 @@ WORD_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 REPORT_TYPES = tuple(f"Infra/{kind}" for kind in INFRA_TYPES) + ("Cloud/AWS",) + tuple(
     f"WEB/{site}" for site in WEB_SITES
 )
+# 보고서 단계: 최초 진단 결과보고서 / 이행점검 결과보고서 / AI 진단 보고서
+PHASE_FIRST, PHASE_AFTER, PHASE_AI = "최초 진단", "이행 점검", "AI 진단"
+PHASES = (PHASE_FIRST, PHASE_AFTER, PHASE_AI)
+MERGE_KEYS = ["영역", "대상", "항목코드"]
+# 최초 진단 행에 붙일 때 쓰는 (결과 열 이름, 보고서 파일명 열 이름)
+PHASE_COLS = {PHASE_AFTER: ("이행 점검 결과", "이행 보고서")}
+AI_DEFAULT_TYPE = "WEB/사용자 쇼핑몰"      # AI 진단은 사용자 쇼핑몰 대상으로만 수행
+
+
+def infer_phase(name: str) -> str:
+    """파일 이름으로 보고서 단계를 추정한다 (사이드바에서 바꿀 수 있음).
+
+    - 'AI' 가 낱말로 들어 있으면 AI 진단 (예: 'AI진단', 'WEB_AI_결과'; 'detail' 같은 영어 낱말 속 ai 는 제외)
+    - '이행'(또는 recheck/follow) 이 있으면 이행 점검
+    - 나머지는 최초 진단
+    """
+    lowered = name.lower()
+    if re.search(r"(^|[^a-z])ai([^a-z]|$)", lowered):
+        return PHASE_AI
+    if "이행" in name or "recheck" in lowered or "follow" in lowered:
+        return PHASE_AFTER
+    return PHASE_FIRST
+
+
+def infer_ai_name(name: str) -> str:
+    """AI 보고서 파일 이름에서 공통 낱말을 빼고 AI 이름만 남긴다 (사이드바에서 고칠 수 있음).
+
+    예: 'JMCollection WEB(사용자 쇼핑몰) AI 진단 결과 - Claude.docx' → 'Claude'
+    """
+    stem = name.rsplit(".", 1)[0]
+    text = re.sub(r"jm-?collection|web|취약점|진단|결과|보고서|이행점검|사용자|관리자|쇼핑몰|인트라넷",
+                  " ", stem, flags=re.IGNORECASE)
+    text = re.sub(r"(^|[^a-z])ai([^a-z]|$)", r"\1 \2", text, flags=re.IGNORECASE)
+    text = re.sub(r"[()\[\]{}_·,]+", " ", text)              # 괄호·밑줄 등은 띄어쓰기로
+    text = re.sub(r"\s+", " ", text).strip(" -")              # 'GPT-5' 의 '-' 는 남기고 앞뒤 '-' 만 지움
+    text = re.sub(r"\s-+\s", " ", f" {text} ").strip()
+    return text or stem
 
 
 def infer_report_type(name: str) -> str | None:
@@ -44,9 +81,13 @@ def _result(value: object) -> str:
 def _infra_rows(source: BytesIO, kind: str, name: str) -> list[dict]:
     book = load_workbook(source, read_only=True, data_only=True)
     try:
+        # 최초 보고서는 '요약 진단결과', 이행점검 보고서는 '요약 이행점검결과' 등으로 이름이 다를 수 있음
         sheet = next((s for s in book.worksheets if "요약 진단결과" in s.title), None)
         if sheet is None:
-            raise ValueError(f"요약 진단결과 시트를 찾을 수 없습니다: {name}")
+            sheet = next((s for s in book.worksheets
+                          if "요약" in s.title and "결과" in s.title), None)
+        if sheet is None:
+            raise ValueError(f"요약 진단결과(또는 요약 이행점검결과) 시트를 찾을 수 없습니다: {name}")
         rows = sheet.iter_rows(values_only=True)
         header = [next(rows) for _ in range(5)]
         names = []
@@ -114,17 +155,66 @@ def _find_table(tables: list[list[list[str]]], columns: set[str]) -> list[list[s
     raise ValueError(f"보고서에서 {', '.join(sorted(columns))} 표를 찾을 수 없습니다.")
 
 
+# 결과가 적힌 열 이름 후보 (앞에 있을수록 먼저 찾음).
+# 최초 보고서는 '취약여부', 이행점검 보고서는 '이행여부'·'조치결과' 등으로 다를 수 있다.
+RESULT_COLS = ("취약여부", "이행여부", "조치여부", "이행결과", "조치결과", "이행점검결과", "이행점검",
+               "조치상태", "이행상태", "점검결과", "진단결과", "결과")
+# 결과 칸 글자로 판단이 안 될 때 쓰는 '남은 개수' 열 (0 이면 양호, 1 이상이면 취약)
+REMAIN_COLS = ("잔여개수", "잔여", "남은개수")
+CODE_COLS = ("항목코드", "점검코드", "진단코드", "코드")
+
+
+def _status(value: str) -> str:
+    """결과 칸의 글자를 '취약' / '양호' / '' 로 바꾼다.
+
+    '취약 → 양호' 처럼 바뀐 과정이 적혀 있으면 화살표 뒤(최종 결과)만 본다.
+    '미조치' 안에 '조치'가 들어 있으므로 취약 쪽 낱말을 먼저 확인한다.
+    """
+    text = re.split(r"→|->|⇒", _key(value))[-1]
+    if re.search(r"미조치|미이행|미흡|취약|부분조치|부분이행", text):
+        return "취약"
+    if re.search(r"양호|완료|조치|이행|해결|해소", text):
+        return "양호"
+    return ""
+
+
+def _find_result_table(tables: list[list[list[str]]], name: str) -> tuple[list[list[str]], int, int, int | None]:
+    """항목코드 열과 결과 열이 함께 있는 표를 찾아 (표, 코드 열 번호, 결과 열 번호, 잔여 개수 열 번호)를 돌려준다."""
+    for result_col in RESULT_COLS:
+        for table in tables:
+            if not table:
+                continue
+            keys = [_key(cell) for cell in table[0]]
+            code_col = next((c for c in CODE_COLS if c in keys), None)
+            if code_col and result_col in keys:
+                remain_col = next((c for c in REMAIN_COLS if c in keys), None)
+                return (table, keys.index(code_col), keys.index(result_col),
+                        keys.index(remain_col) if remain_col else None)
+    headers = [" | ".join(t[0]) for t in tables if t and any(t[0])]
+    raise ValueError(
+        f"보고서에서 항목코드와 결과(취약여부·이행여부·조치결과 등) 열이 함께 있는 표를 찾을 수 없습니다: {name}\n\n"
+        "보고서 안 표들의 머리글:\n" + "\n".join(f"- {h}" for h in headers[:15])
+    )
+
+
 def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dict]:
     tables = _word_tables(source)
     checklist = _find_table(tables, {"항목코드", "진단항목"} if domain == "웹" else {"항목코드", "항목명", "중요도"})
-    vulnerable = _find_table(tables, {"항목코드", "취약여부"})
+    result_table, code_i, result_i, remain_i = _find_result_table(tables, name)
     checklist_keys = [_key(cell) for cell in checklist[0]]
-    vulnerable_keys = [_key(cell) for cell in vulnerable[0]]
+
+    def row_status(row: list[str]) -> str:
+        status = _status(row[result_i]) if len(row) > result_i else ""
+        if status == "" and remain_i is not None and len(row) > remain_i:
+            number = re.search(r"\d+", row[remain_i])      # '0', '2건' 등에서 숫자만 뽑기
+            if number:
+                status = "취약" if int(number.group()) > 0 else "양호"
+        return status
+
     vulnerable_codes = {
-        re.sub(r"\s+", "", row[vulnerable_keys.index("항목코드")]).upper()
-        for row in vulnerable[1:]
-        if len(row) > vulnerable_keys.index("취약여부")
-        and "취약" in row[vulnerable_keys.index("취약여부")]
+        re.sub(r"\s+", "", row[code_i]).upper()
+        for row in result_table[1:]
+        if len(row) > code_i and row_status(row) == "취약"
     }
     records = []
     category = "WEB 진단"
@@ -157,26 +247,98 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
     return records
 
 
-def load_uploaded_reports(files: tuple[tuple[str, str, bytes], ...]) -> pd.DataFrame:
-    """Read uploaded (filename, report type, contents) tuples."""
-    records = []
-    seen = set()
-    for name, report_type, contents in files:
+def _read_one(name: str, report_type: str, contents: bytes) -> list[dict]:
+    """보고서 한 개를 읽는다. 결과는 단계와 상관없이 '최초 진단 결과' 열에 담긴다."""
+    source = BytesIO(contents)
+    if report_type.startswith("Infra/"):
+        if not name.lower().endswith(".xlsx"):
+            raise ValueError(f"인프라 보고서는 .xlsx 파일이어야 합니다: {name}")
+        return _infra_rows(source, report_type.split("/", 1)[1], name)
+    if not name.lower().endswith(".docx"):
+        raise ValueError(f"클라우드와 WEB 보고서는 .docx 파일이어야 합니다: {name}")
+    if report_type == "Cloud/AWS":
+        return _word_rows(source, name, "클라우드", "AWS")
+    return _word_rows(source, name, "웹", report_type.split("/", 1)[1])
+
+
+def _merge_phase(first: pd.DataFrame, other: pd.DataFrame, phase: str) -> pd.DataFrame:
+    """이행점검 보고서의 결과를 최초 진단 행에 붙인다.
+
+    같은 (영역, 대상, 항목코드) 끼리 짝을 짓는다. 이행점검 보고서에 없는 항목은 빈칸으로 남기고,
+    core.normalize 가 최초 결과 승계 / 미점검으로 처리한다.
+    """
+    result_col, report_col = PHASE_COLS[phase]
+    other = (other.rename(columns={"최초 진단 결과": "_result", "보고서": report_col})
+                  [MERGE_KEYS + ["_result", report_col]]
+                  .drop_duplicates(MERGE_KEYS, keep="last"))
+    merged = first.merge(other, on=MERGE_KEYS, how="left")
+    merged[result_col] = merged["_result"].fillna("")
+    merged[report_col] = merged[report_col].fillna("")
+    return merged.drop(columns=["_result"])
+
+
+def load_uploaded_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFrame:
+    """업로드한 (파일명, 보고서 유형, 보고서 단계, 내용) 묶음을 읽는다.
+
+    - 최초 진단 보고서 → 행 자체를 만든다 ('최초 진단 결과').
+    - 이행점검 보고서 → 같은 유형의 최초 진단 행에 '이행 점검 결과'로 합친다.
+    (AI 진단 보고서는 load_ai_reports 로 따로 읽는다)
+    """
+    buckets: dict[str, dict[str, list[dict]]] = {PHASE_FIRST: {}, PHASE_AFTER: {}}
+    for name, report_type, phase, contents in files:
         if report_type not in REPORT_TYPES:
             raise ValueError(f"지원하지 않는 보고서 유형입니다: {report_type}")
-        if report_type in seen:
-            raise ValueError(f"같은 유형의 보고서가 두 개 있습니다: {report_type}")
-        seen.add(report_type)
-        source = BytesIO(contents)
-        if report_type.startswith("Infra/"):
-            if not name.lower().endswith(".xlsx"):
-                raise ValueError(f"인프라 보고서는 .xlsx 파일이어야 합니다: {name}")
-            records.extend(_infra_rows(source, report_type.split("/", 1)[1], name))
-        else:
-            if not name.lower().endswith(".docx"):
-                raise ValueError(f"클라우드와 WEB 보고서는 .docx 파일이어야 합니다: {name}")
-            if report_type == "Cloud/AWS":
-                records.extend(_word_rows(source, name, "클라우드", "AWS"))
-            else:
-                records.extend(_word_rows(source, name, "웹", report_type.split("/", 1)[1]))
-    return pd.DataFrame.from_records(records)
+        if phase not in buckets:
+            raise ValueError(f"지원하지 않는 보고서 단계입니다: {phase}")
+        if report_type in buckets[phase]:
+            raise ValueError(f"같은 유형의 {phase} 보고서가 두 개 있습니다: {report_type}")
+        buckets[phase][report_type] = _read_one(name, report_type, contents)
+
+    first_records = buckets[PHASE_FIRST]
+    for phase in (PHASE_AFTER,):
+        orphan = sorted(set(buckets[phase]) - set(first_records))
+        if orphan:
+            raise ValueError(f"{phase} 보고서와 짝이 되는 최초 진단 결과보고서가 없습니다: " + ", ".join(orphan))
+    if not first_records:
+        raise ValueError("최초 진단 결과보고서를 한 개 이상 업로드하세요.")
+
+    frames = []
+    for report_type, records in first_records.items():
+        first = pd.DataFrame.from_records(records)
+        for phase in (PHASE_AFTER,):
+            result_col, report_col = PHASE_COLS[phase]
+            if report_type not in buckets[phase]:
+                first[result_col] = first.get(result_col, "")
+                first[report_col] = ""
+                continue
+            other = pd.DataFrame.from_records(buckets[phase][report_type])
+            matched = other.merge(first[MERGE_KEYS], on=MERGE_KEYS, how="inner")
+            if matched.empty:
+                raise ValueError(f"{phase} 보고서의 항목이 최초 진단 보고서와 하나도 맞지 않습니다: {report_type} "
+                                 "(대상 이름·항목코드가 같은지 확인하세요)")
+            first = _merge_phase(first, other, phase)
+        frames.append(first)
+    return pd.concat(frames, ignore_index=True)
+
+
+def load_ai_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFrame:
+    """AI 진단 보고서 (파일명, 보고서 유형, AI 이름, 내용) 묶음을 읽는다.
+
+    보고서 형식은 사람 결과보고서와 같다고 보고 같은 방법으로 읽는다.
+    결과는 AI 하나당 여러 줄인 '긴 표' (영역, 대상, 항목코드, AI, AI 진단 결과, AI 보고서) 로 돌려준다.
+    """
+    frames, seen = [], set()
+    for name, report_type, ai_name, contents in files:
+        ai_name = ai_name.strip()
+        if not ai_name:
+            raise ValueError(f"AI 이름을 입력하세요: {name}")
+        if (ai_name, report_type) in seen:
+            raise ValueError(f"같은 AI 이름의 보고서가 두 개 있습니다: {ai_name} ({report_type})")
+        seen.add((ai_name, report_type))
+        rows = pd.DataFrame.from_records(_read_one(name, report_type, contents))
+        rows = rows.rename(columns={"최초 진단 결과": "AI 진단 결과", "보고서": "AI 보고서"})
+        rows["AI"] = ai_name
+        frames.append(rows[MERGE_KEYS + ["AI", "AI 진단 결과", "AI 보고서"]].drop_duplicates(MERGE_KEYS + ["AI"]))
+    if not frames:
+        return pd.DataFrame(columns=MERGE_KEYS + ["AI", "AI 진단 결과", "AI 보고서"])
+    return pd.concat(frames, ignore_index=True)

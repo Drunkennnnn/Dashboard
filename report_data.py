@@ -165,13 +165,17 @@ CODE_COLS = ("항목코드", "점검코드", "진단코드", "코드")
 
 
 def _status(value: str) -> str:
-    """결과 칸의 글자를 '취약' / '양호' / '' 로 바꾼다.
+    """결과 칸의 글자를 '취약' / '부분조치' / '양호' / '' 로 바꾼다.
 
     '취약 → 양호' 처럼 바뀐 과정이 적혀 있으면 화살표 뒤(최종 결과)만 본다.
-    '미조치' 안에 '조치'가 들어 있으므로 취약 쪽 낱말을 먼저 확인한다.
+    '부분조치·미흡'(일부만 손댐)은 '미조치'(아예 안 건드림)와 구분해, 이행 현황 화면에서
+    조치 완료 / 조치 미흡 / 미조치로 나눠 보여준다. '미조치' 안에 '조치'가 들어 있으므로
+    취약 쪽 낱말을 먼저 확인한다.
     """
     text = re.split(r"→|->|⇒", _key(value))[-1]
-    if re.search(r"미조치|미이행|미흡|취약|부분조치|부분이행", text):
+    if re.search(r"부분조치|부분이행|미흡", text):
+        return "부분조치"
+    if re.search(r"미조치|미이행|취약", text):
         return "취약"
     if re.search(r"양호|완료|조치|이행|해결|해소", text):
         return "양호"
@@ -211,11 +215,15 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
                 status = "취약" if int(number.group()) > 0 else "양호"
         return status
 
-    vulnerable_codes = {
-        re.sub(r"\s+", "", row[code_i]).upper()
-        for row in result_table[1:]
-        if len(row) > code_i and row_status(row) == "취약"
-    }
+    # 코드별 결과: '양호'가 아닌 코드만 담는다 ('취약' 또는 '부분조치').
+    code_status: dict[str, str] = {}
+    for row in result_table[1:]:
+        if len(row) <= code_i:
+            continue
+        status = row_status(row)
+        if status in ("취약", "부분조치"):
+            code_status[re.sub(r"\s+", "", row[code_i]).upper()] = status
+
     records = []
     category = "WEB 진단"
     code_index = checklist_keys.index("항목코드")
@@ -231,20 +239,19 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
         title = row[title_index].strip()
         if domain == "웹":
             title = re.sub(r"^\d+\s*[.]\s*", "", title)
-        if domain == "웹":
-            severity = "상"          # WEB 보고서에는 중요도가 없어서 모든 항목을 '상'으로 고정
-        else:
-            severity = row[checklist_keys.index("중요도")].strip() if "중요도" in checklist_keys else "미표기"
+        severity = row[checklist_keys.index("중요도")].strip() if "중요도" in checklist_keys else "미표기"
+        status = code_status.get(code, "양호")
         records.append({
             "영역": domain, "진단 유형": "AWS" if domain == "클라우드" else "WEB", "대상": target,
             "분류": category, "항목코드": code, "항목명": title,
-            "중요도": severity or "미표기", "최초 진단 결과": "취약" if code in vulnerable_codes else "양호",
-            "이행 점검 결과": "", "판정 근거": "취약 목록에 있음" if code in vulnerable_codes else "취약 목록에 없음 (양호로 간주)",
+            "중요도": severity or "미표기", "최초 진단 결과": status,
+            "이행 점검 결과": "",
+            "판정 근거": "취약 목록에 있음" if code in code_status else "취약 목록에 없음 (양호로 간주)",
             "보고서": name,
         })
     if not records:
         raise ValueError(f"점검 항목을 찾을 수 없습니다: {name}")
-    unknown_codes = vulnerable_codes - {row["항목코드"] for row in records}
+    unknown_codes = set(code_status) - {row["항목코드"] for row in records}
     if unknown_codes:
         raise ValueError(f"취약 목록 코드가 점검 항목 표에 없습니다: {name}: {', '.join(sorted(unknown_codes))}")
     return records

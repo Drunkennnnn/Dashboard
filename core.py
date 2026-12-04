@@ -6,7 +6,7 @@ import pandas as pd
 REQUIRED_COLS = ["영역", "대상", "항목코드", "항목명", "중요도", "최초 진단 결과", "이행 점검 결과"]
 DOMAIN_ORDER = ["클라우드", "웹", "인프라"]
 SEVERITY_ORDER = ["상", "중", "하"]
-STATUS_ORDER = ["조치 완료", "미조치", "미점검"]
+STATUS_ORDER = ["조치 완료", "조치 미흡", "미조치", "미점검"]
 # AI 진단 결과를 사람이 한 최초 진단과 비교한 결과
 AI_MATCH_VULN, AI_MATCH_GOOD = "일치 (둘 다 취약)", "일치 (둘 다 양호)"
 AI_MISSED, AI_EXTRA = "AI 놓침", "AI만 취약"
@@ -38,7 +38,15 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
         df[c] = df[c].fillna("").astype(str).str.strip()
     df = df[df["항목코드"] != ""].reset_index(drop=True)
 
-    first, after = df["최초 진단 결과"], df["이행 점검 결과"]
+    # '부분조치' 구분은 이행점검 단계에서만 의미가 있다. 보고서가 최초 진단 결과 칸에도
+    # (예: '미흡'처럼) 같은 낱말을 썼을 경우, 최초 진단 결과는 항상 양호/취약 둘뿐이어야
+    # good_rate() 같은 계산에서 빠지지 않는다 — 최초 진단 결과에서는 부분조치를 취약으로 되돌린다.
+    df["최초 진단 결과"] = df["최초 진단 결과"].replace({"부분조치": "취약"})
+
+    first, after_raw = df["최초 진단 결과"], df["이행 점검 결과"]
+    # '부분조치'(일부만 손댐)도 아직 취약이므로, 등급·양호율 계산용 결과에서는 취약으로 센다.
+    # 조치 상태(완료/미흡/미조치)에서만 둘을 구분해서 보여준다.
+    after = after_raw.replace({"부분조치": "취약"})
     # 이행점검은 최초 진단에서 '취약'이던 항목만 수행 → 나머지는 최초 결과를 그대로 승계
     # 최초 취약인데 이행 점검 결과가 비어 있으면 아직 점검 전이므로 취약으로 계산
     eff = after.where(after != "", first)
@@ -46,9 +54,15 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
 
     status = pd.Series("해당 없음", index=df.index)
     vuln = first == "취약"
-    status[vuln & (after == "양호")] = "조치 완료"
-    status[vuln & (after == "취약")] = "미조치"
-    status[vuln & (after == "")] = "미점검"
+    status[vuln & (after_raw == "양호")] = "조치 완료"
+    status[vuln & (after_raw == "부분조치")] = "조치 미흡"
+    status[vuln & (after_raw == "취약")] = "미조치"
+    # 이행점검 결과가 비어 있으면(아직 점검 전) '미점검'. 인프라는 재점검에서 그 항목이
+    # 'N/A'(해당 없음, 예: 자산이 없어짐)로 나올 수도 있는데, 이 경우도 확정된 양호/취약
+    # 판정이 없다는 점에서 같으므로 '미점검'으로 묶는다 — 안 그러면 이 항목들이 조치 상태
+    # 네 가지(완료/미흡/미조치/미점검) 중 어디에도 안 들어가서, 최초 취약 합계와
+    # 조치 상태별 합계가 안 맞게 된다.
+    status[vuln & after_raw.isin(["", "N/A"])] = "미점검"
     df["조치 상태"] = status
 
     return df
@@ -101,7 +115,7 @@ def ai_summary(cmp_df: pd.DataFrame, by: str = "AI") -> pd.DataFrame:
         rows.append({
             by: key,
             "비교 항목": compared,
-            "사람 취약": human_v,
+            "수동 취약": human_v,
             "AI 취약": ai_v,
             AI_MATCH_VULN: n[AI_MATCH_VULN],
             AI_MISSED: n[AI_MISSED],
@@ -114,53 +128,42 @@ def ai_summary(cmp_df: pd.DataFrame, by: str = "AI") -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def good_rate(df: pd.DataFrame, col: str, sev_w: dict[str, float] | None = None) -> float | None:
-    """양호율(%). N/A는 제외. sev_w를 주면 중요도 가중 양호율."""
+def good_rate(df: pd.DataFrame, col: str) -> float | None:
+    """화면 표시용 항목 수 기준 양호율(%) = 양호 ÷ (양호 + 취약). N/A는 제외.
+
+    보고서의 공식 등급·배점(중요도 가중 + '상' 준수율 상한)과는 별개로, 대시보드에서
+    보여주는 보조 지표다."""
     d = df[df[col].isin(["양호", "취약"])]
     if d.empty:
         return None
-    w = d["중요도"].map(sev_w).fillna(1.0) if sev_w else pd.Series(1.0, index=d.index)
-    total = w.sum()
-    if total == 0:
-        return None
-    return float(w[d[col] == "양호"].sum() / total * 100)
+    return float((d[col] == "양호").sum() / len(d) * 100)
 
 
-def summarize(df: pd.DataFrame, by: str, sev_w: dict[str, float]) -> pd.DataFrame:
+def summarize(df: pd.DataFrame, by: str) -> pd.DataFrame:
+    """항목 단위 양호/취약 수를 집계한다. 등급·배점 가중치 계산은 하지 않는다 — 결과보고서가
+    이미 그 기준(중요도 배점 가중 + '상' 준수율 등급 상한)대로 산정해 올라오기 때문이다."""
     rows = []
     for key, g in df.groupby(by, sort=False):
         first_v = int((g["최초 진단 결과"] == "취약").sum())
         done = int((g["조치 상태"] == "조치 완료").sum())
-        w_first = good_rate(g, "최초 진단 결과", sev_w)
-        w_after = good_rate(g, "이행 후 결과", sev_w)
+        rate_first = good_rate(g, "최초 진단 결과")
+        rate_after = good_rate(g, "이행 후 결과")
         rows.append({
             by: key,
             "진단 항목": int(g["최초 진단 결과"].isin(["양호", "취약"]).sum()),
             "최초 취약": first_v,
             "조치 완료": done,
+            "조치 미흡": int((g["조치 상태"] == "조치 미흡").sum()),
             "미조치": int((g["조치 상태"] == "미조치").sum()),
             "미점검": int((g["조치 상태"] == "미점검").sum()),
             "조치율(%)": round(done / first_v * 100, 1) if first_v else None,
-            "최초 양호율(%)": good_rate(g, "최초 진단 결과"),
-            "이행 후 양호율(%)": good_rate(g, "이행 후 결과"),
-            "최초 가중 양호율(%)": w_first,
-            "이행 후 가중 양호율(%)": w_after,
-            "최초 등급": grade(w_first),
-            "이행 후 등급": grade(w_after),
+            "최초 양호율(%)": rate_first,
+            "이행 후 양호율(%)": rate_after,
+            "최초 등급": grade(rate_first),
+            "이행 후 등급": grade(rate_after),
         })
     out = pd.DataFrame(rows)
     if by == "영역" and not out.empty:
         out["_o"] = out["영역"].map({d: i for i, d in enumerate(DOMAIN_ORDER)}).fillna(99)
         out = out.sort_values("_o").drop(columns="_o").reset_index(drop=True)
     return out
-
-
-def overall_rate(domain_summary: pd.DataFrame, col: str, dom_w: dict[str, float]) -> float | None:
-    """영역별 가중 양호율을 영역 가중치로 다시 평균한 종합 점수."""
-    d = domain_summary.dropna(subset=[col])
-    if d.empty:
-        return None
-    w = d["영역"].map(dom_w).fillna(1.0)
-    if w.sum() == 0:
-        return None
-    return float((d[col] * w).sum() / w.sum())

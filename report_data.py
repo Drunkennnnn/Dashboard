@@ -239,7 +239,11 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
         title = row[title_index].strip()
         if domain == "웹":
             title = re.sub(r"^\d+\s*[.]\s*", "", title)
-        severity = row[checklist_keys.index("중요도")].strip() if "중요도" in checklist_keys else "미표기"
+        if domain == "웹":
+            # 웹 보고서는 전 항목이 '상'이므로, 보고서에 중요도 열이 없거나 값이 달라도 '상'으로 고정한다.
+            severity = "상"
+        else:
+            severity = row[checklist_keys.index("중요도")].strip() if "중요도" in checklist_keys else "미표기"
         status = code_status.get(code, "양호")
         records.append({
             "영역": domain, "진단 유형": "AWS" if domain == "클라우드" else "WEB", "대상": target,

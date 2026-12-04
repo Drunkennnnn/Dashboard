@@ -4,3 +4,5 @@ __pycache__/
 .env
 .wbs_style.json
 .wbs_style.json.tmp
+.uploads_cache/
+reports/

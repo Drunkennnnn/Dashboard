@@ -354,7 +354,7 @@ def load_ai_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFr
         rows = pd.DataFrame.from_records(_read_one(name, report_type, contents))
         rows = rows.rename(columns={"최초 진단 결과": "AI 진단 결과", "보고서": "AI 보고서"})
         rows["AI"] = ai_name
-        frames.append(rows[MERGE_KEYS + ["AI", "AI 진단 결과", "AI 보고서"]].drop_duplicates(MERGE_KEYS + ["AI"]))
+        frames.append(rows[MERGE_KEYS + [c for c in ["분류", "항목명", "중요도"] if c in rows.columns] + ["AI", "AI 진단 결과", "AI 보고서"]].drop_duplicates(MERGE_KEYS + ["AI"]))
     if not frames:
         return pd.DataFrame(columns=MERGE_KEYS + ["AI", "AI 진단 결과", "AI 보고서"])
     return pd.concat(frames, ignore_index=True)

@@ -196,7 +196,7 @@ def apply_theme() -> None:
   .ppt-badge {{ display:inline-flex; align-items:center; border-radius:10px; padding:4px 12px;
                 font-size:1rem; font-weight:700; color:#fff; background:var(--badge);
                 white-space:nowrap; }}
-  /* 테두리만 있는 배지 (AI 비교의 '취약 일치'·'AI만 취약' 등) */
+  /* 테두리만 있는 배지 */
   .ppt-pill-outline {{ display:inline-flex; align-items:center; border-radius:10px; padding:3px 11px;
                        font-size:.95rem; font-weight:700; color:var(--pill-color);
                        border:1.5px solid var(--pill-color); white-space:nowrap; background:transparent; }}
@@ -420,26 +420,6 @@ def status_pill(value: str) -> str:
     return f'<span class="ppt-badge" style="--badge:{color}">{_e(value)}</span>'
 
 
-# AI 비교 결과 하나하나를 어떤 문구·색으로 보여줄지
-AI_MARK_STYLE = {
-    core.AI_MATCH_VULN: ("취약 일치", GOOD),
-    core.AI_MATCH_GOOD: ("양호 일치", MUTED),
-    core.AI_MISSED: ("놓침", VULN),
-    core.AI_EXTRA: ("AI만 취약", WARN),
-    core.AI_EXCLUDED: ("N/A", MUTED),
-    core.AI_NOT_RUN: ("미진단", MUTED),
-}
-
-
-def ai_mark_pill(key: str) -> str:
-    """AI 비교 결과(취약 일치·놓침·AI만 취약 등). '취약 항목 찾아보기' 표의 최초 진단
-    결과와 같은 모양(상태색 글자, 배지 박스 없음)으로 맞춘다."""
-    label, color = AI_MARK_STYLE.get(key, ("", MUTED))
-    if not label:
-        return ""
-    return f'<span style="color:{color};font-weight:700">{_e(label)}</span>'
-
-
 def info_box(text: str) -> str:
     """테두리만 있는 설명 박스. AI 진단 탭 맨 위 용어 설명에 쓴다."""
     return f'<div class="ppt-info-box">{text}</div>'
@@ -450,44 +430,24 @@ def section_divider() -> None:
     _render('<hr class="ppt-section-divider">')
 
 
-def ai_takeaway_banner(best_name: str, best_rate: float | None, worst_name: str | None,
-                       worst_rate: float | None, diff_count: int, total_items: int) -> str:
-    """AI 진단 비교 탭 맨 위, 전체 결과를 한 문장으로 요약하는 헤드라인 배너.
-
-    다른 사람이 표·차트를 하나하나 보지 않아도 결론부터 바로 읽을 수 있게 한다."""
-    fmt = lambda v: f"{v:.1f}%" if v is not None else "-"
-    if worst_name and worst_name != best_name:
-        headline = (f'탐지율은 <b>{_e(best_name)}</b>가 가장 높고(<b>{fmt(best_rate)}</b>), '
-                    f'<b>{_e(worst_name)}</b>가 가장 낮았습니다(<b>{fmt(worst_rate)}</b>).')
-    else:
-        headline = f'<b>{_e(best_name)}</b>의 탐지율은 <b>{fmt(best_rate)}</b>입니다.'
-    sub = (f'비교 항목 {total_items:,}건 중 사람 진단과 다르게 본 항목은 '
-           f'<b style="color:{WARN}">{diff_count:,}건</b>입니다 — 아래 “항목별 비교”에서 바로 확인하세요.')
+def comparison_banner(diff_count: int, total_items: int) -> str:
     return (f'<div class="ppt-ai-takeaway">'
-            f'<div class="ppt-ai-takeaway-main">{headline}</div>'
-            f'<div class="ppt-ai-takeaway-sub">{sub}</div></div>')
+            f'<div class="ppt-ai-takeaway-main">수동 진단과 AI 진단 결과를 나란히 비교합니다.</div>'
+            f'<div class="ppt-ai-takeaway-sub">전체 {total_items:,}개 항목 중 '
+            f'<b style="color:{WARN}">결과가 다른 항목 {diff_count:,}개</b></div></div>')
 
 
-def ai_score_card(name: str, detect_rate: float | None, accuracy_rate: float | None,
-                  missed: int, extra: int) -> str:
-    """AI 진단 탭의 AI별 성적 카드: 탐지율을 크게, 정확도·놓침·AI만 취약을 아래에 보여준다."""
-    status = "양호" if detect_rate is not None and detect_rate >= 80 else "주의"
-    color = STATUS_COLOR.get(status, "")
-    rate_text = f"{detect_rate:.1f}%" if detect_rate is not None else "-"
-    acc_text = f"{accuracy_rate:.1f}%" if accuracy_rate is not None else "-"
+def comparison_card(name: str, agreement: float | None, vuln_agreement: float | None,
+                    manual_count: int, ai_count: int, compared: int) -> str:
+    fmt = lambda value: f"{value:.1f}%" if pd.notna(value) else "—"
     return (f'<div class="ppt-card" style="padding:28px">'
             f'<div class="ppt-metric-head">{_e(name)}</div>'
-            f'<div style="color:var(--muted-ink);font-size:1.05rem;margin-top:14px">탐지율</div>'
-            f'<div class="ppt-metric-value" style="color:{color};margin-top:2px">{_e(rate_text)}</div>'
+            f'<div style="color:var(--muted-ink);margin-top:14px">결과 일치율</div>'
+            f'<div class="ppt-metric-value">{fmt(agreement)}</div>'
             f'<div class="ppt-divider" style="margin:16px 0"></div>'
-            f'<div style="display:flex;align-items:center;justify-content:space-between;'
-            f'gap:10px;flex-wrap:wrap">'
-            f'<div><div style="color:var(--muted-ink);font-size:1rem">정확도</div>'
-            f'<div style="font-size:1.5rem;font-weight:800">{_e(acc_text)}</div></div>'
-            f'<div style="display:flex;gap:8px;flex-wrap:wrap">'
-            f'<span class="ppt-badge" style="--badge:{VULN}">✕ 놓침 {missed}건</span>'
-            f'<span class="ppt-pill-outline" style="--pill-color:{WARN}">▲ AI만 취약 {extra}건</span>'
-            f'</div></div></div>')
+            f'<div>취약 항목 일치율 <b>{fmt(vuln_agreement)}</b></div>'
+            f'<div style="margin-top:12px">수동 취약 {manual_count}건 · AI 취약 {ai_count}건</div>'
+            f'<div style="color:var(--muted-ink);margin-top:8px">공통 비교 항목 {compared}개</div></div>')
 
 
 def stack_bar(label: str, parts: list[tuple[str, str, int]]) -> str:

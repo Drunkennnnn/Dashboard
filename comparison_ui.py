@@ -10,15 +10,23 @@ import diagnosis_comparison as comparison
 import presentation_ui as ui
 
 
-RESULT_COLORS = [ui.VULN, ui.GOOD, ui.MUTED, "#d9cdbd"]
+RESULT_COLORS = {"취약": ui.VULN, "양호": ui.GOOD, "기타": ui.WARN,
+                 "N/A": ui.MUTED, comparison.NO_RESULT: "#d9cdbd"}
+
+
+def shown_results(counts: pd.DataFrame) -> list[str]:
+    """기타 판정은 실제로 있을 때만 범례와 카드에 넣는다."""
+    return [result for result in comparison.RESULTS
+            if result != comparison.OTHER or int(counts[result].sum()) > 0]
 
 
 def distribution_chart(counts: pd.DataFrame, total: int) -> alt.LayerChart:
     """수동·AI 모두 같은 길이와 색상으로 표시하는 가로 누적 막대."""
+    results = shown_results(counts)
     rows = []
     for _, source in counts.iterrows():
         start = 0
-        for result in comparison.RESULTS:
+        for result in results:
             count = int(source[result])
             rows.append({"진단 ID": source["진단 ID"], "진단": source["진단"], "결과": result,
                          "건수": count, "시작": start, "끝": start + count, "중앙": start + count / 2})
@@ -32,28 +40,25 @@ def distribution_chart(counts: pd.DataFrame, total: int) -> alt.LayerChart:
     bars = base.mark_bar(size=32).encode(
         x=alt.X("시작:Q", title="진단 항목 수", scale=alt.Scale(domain=[0, max(total, 1)], nice=False),
                 axis=alt.Axis(tickMinStep=1)), x2="끝:Q",
-        color=alt.Color("결과:N", title=None, sort=comparison.RESULTS,
-                        scale=alt.Scale(domain=comparison.RESULTS, range=RESULT_COLORS),
+        color=alt.Color("결과:N", title=None, sort=results,
+                        scale=alt.Scale(domain=results, range=[RESULT_COLORS[r] for r in results]),
                         legend=alt.Legend(orient="bottom")))
     text = base.transform_filter(alt.datum["건수"] > 0).mark_text(fontSize=14, fontWeight=700).encode(
         x=alt.X("중앙:Q", scale=alt.Scale(domain=[0, max(total, 1)], nice=False)), text=alt.Text("건수:Q", format="d"),
-        color=alt.condition(alt.datum["결과"] == comparison.NO_RESULT, alt.value("#46392e"), alt.value("white")))
+        color=alt.condition(alt.FieldOneOfPredicate(field="결과", oneOf=["기타", "N/A", comparison.NO_RESULT]),
+                            alt.value("#46392e"), alt.value("white")))
     return (bars + text).properties(height=max(110, len(counts) * 58))
 
 
 def render(df: pd.DataFrame, ai: pd.DataFrame) -> None:
     ui.page_heading("AI 자동화 진단")
-    targets = comparison.comparison_targets(df, ai)
-    if not targets:
-        st.info("비교할 진단 결과가 없습니다.")
-        return
-    if st.session_state.get("comparison_target") not in targets:
-        st.session_state["comparison_target"] = targets[0]
-    target = st.selectbox("진단 대상", targets, format_func=lambda value: f"{value[0]} · {value[1]}",
-                          key="comparison_target")
-    names = list(ai.get("AI", pd.Series(dtype=str)).drop_duplicates())
+    target = ("웹", "사용자 쇼핑몰")
     scoped_manual = comparison.select_target(df, target)
     scoped_ai = comparison.select_target(ai, target)
+    if scoped_manual.empty and scoped_ai.empty:
+        st.info("비교할 진단 결과가 없습니다.")
+        return
+    names = list(scoped_ai.get("AI", pd.Series(dtype=str)).drop_duplicates())
     items, names = comparison.comparison_items(scoped_manual, scoped_ai, names)
     counts = comparison.result_counts(items, names)
     st.subheader("전체 비교")
@@ -78,28 +83,29 @@ def _render_ai_details(items: pd.DataFrame, ai: pd.DataFrame, names: list[str], 
     index = names.index(selected)
     count = counts[counts["진단 ID"] == f"ai_result_{index}"].iloc[0]
     st.markdown(f"**{escape(selected)}** · 선택한 대상 {len(items)}개 항목")
+    results = shown_results(counts)
     ui.metric_cards([(result, f"{int(count[result]):,}", "개 항목", result if result in ["취약", "양호"] else "")
-                     for result in comparison.RESULTS])
+                     for result in results])
     detail = comparison.ai_details(items, ai, selected, index)
-    dist_col, note_col = st.columns([1, 2], gap="large")
-    with dist_col:
-        distribution = pd.DataFrame([{"결과": result, "건수": int(count[result])}
-                                     for result in comparison.RESULTS if count[result] > 0])
-        if not distribution.empty:
-            ring = alt.Chart(distribution).mark_arc(innerRadius=55, outerRadius=85).encode(
-                theta=alt.Theta("건수:Q"),
-                color=alt.Color("결과:N", sort=comparison.RESULTS, title=None,
-                                scale=alt.Scale(domain=comparison.RESULTS, range=RESULT_COLORS),
-                                legend=alt.Legend(orient="bottom")),
-                tooltip=["결과:N", alt.Tooltip("건수:Q", format="d")])
-            st.altair_chart(ring.properties(height=210), width="stretch")
-    with note_col:
+    st.space(48)
+    with st.container(border=True):
         st.markdown("**결과 분포**")
-        st.caption("선택한 AI의 보고서에 기록된 판정입니다.")
-        st.caption("N/A는 보고서에 해당 없음으로 표시된 항목입니다. "
-                   "진단 결과 없음은 판정이 비어 있거나 이 AI의 보고서에 없는 항목입니다.")
-        if not ai.get("AI", pd.Series(dtype=str)).eq(selected).any():
-            st.info("선택한 대상에 이 AI의 보고서가 없습니다.")
+        dist_col, note_col = st.columns([1, 2], gap="large")
+        with dist_col:
+            distribution = pd.DataFrame([{"결과": result, "건수": int(count[result])}
+                                         for result in results if count[result] > 0])
+            if not distribution.empty:
+                ring = alt.Chart(distribution).mark_arc(innerRadius=55, outerRadius=85).encode(
+                    theta=alt.Theta("건수:Q"),
+                    color=alt.Color("결과:N", sort=results, title=None,
+                                    scale=alt.Scale(domain=results, range=[RESULT_COLORS[r] for r in results]),
+                                    legend=alt.Legend(orient="bottom")),
+                    tooltip=["결과:N", alt.Tooltip("건수:Q", format="d")])
+                st.altair_chart(ring.properties(height=250), width="stretch")
+        with note_col:
+            st.caption("선택한 AI의 보고서에 기록된 판정입니다.")
+            st.caption("N/A는 보고서에 해당 없음으로 표시된 항목입니다. "
+                       "진단 결과 없음은 판정이 비어 있거나 이 AI의 보고서에 없는 항목입니다.")
     filters = st.columns([2, 2, 3])
     results = filters[0].multiselect("진단 결과", comparison.RESULTS, key="detail_results")
     severity = filters[1].multiselect("중요도", ["상", "중", "하"], key="detail_severity")

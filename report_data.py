@@ -73,6 +73,8 @@ def _result(value: object) -> str:
     text = re.sub(r"\s+", "", str(value or "")).upper()
     if text in {"N/A", "NA", "해당없음"}:
         return "N/A"
+    if text in {"기타", "미확정", "판정보류"}:
+        return "기타"
     if text in {"양호", "취약"}:
         return text
     return "미기재"
@@ -175,6 +177,10 @@ def _status(value: str) -> str:
     취약 쪽 낱말을 먼저 확인한다.
     """
     text = re.split(r"→|->|⇒", _key(value))[-1]
+    if text.upper() in {"N/A", "NA", "해당없음"}:
+        return "N/A"
+    if text in {"기타", "미확정", "판정보류"}:
+        return "기타"
     if re.search(r"부분조치|부분이행|미흡", text):
         return "부분조치"
     if re.search(r"미조치|미이행|취약", text):
@@ -217,13 +223,13 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
                 status = "취약" if int(number.group()) > 0 else "양호"
         return status
 
-    # 코드별 결과: '양호'가 아닌 코드만 담는다 ('취약' 또는 '부분조치').
+    # 코드별 결과: 양호가 아닌 명시적 판정만 담는다.
     code_status: dict[str, str] = {}
     for row in result_table[1:]:
         if len(row) <= code_i:
             continue
         status = row_status(row)
-        if status in ("취약", "부분조치"):
+        if status in ("취약", "부분조치", "기타", "N/A"):
             code_status[re.sub(r"\s+", "", row[code_i]).upper()] = status
 
     records = []
@@ -252,7 +258,8 @@ def _word_rows(source: BytesIO, name: str, domain: str, target: str) -> list[dic
             "분류": category, "항목코드": code, "항목명": title,
             "중요도": severity or "미표기", "최초 진단 결과": status,
             "이행 점검 결과": "",
-            "판정 근거": "취약 목록에 있음" if code in code_status else "취약 목록에 없음 (양호로 간주)",
+            "판정 근거": ("취약 목록에 있음" if status in ("취약", "부분조치") else "보고서의 판정" if code in code_status
+                     else "취약 목록에 없음 (양호로 간주)"),
             "보고서": name,
         })
     if not records:

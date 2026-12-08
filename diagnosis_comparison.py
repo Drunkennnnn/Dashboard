@@ -7,7 +7,8 @@ import pandas as pd
 COMPARE_KEYS = ["영역", "대상", "항목코드"]
 COMPARE_META = ["분류", "항목명", "중요도"]
 NO_RESULT = "진단 결과 없음"
-RESULTS = ["취약", "양호", "N/A", NO_RESULT]
+OTHER = "기타"
+RESULTS = ["취약", "양호", OTHER, "N/A", NO_RESULT]
 
 def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame, ai_names: list[str] | None = None) -> tuple[pd.DataFrame, list[str]]:
     """모든 보고서의 항목을 모은다. 이름 대신 내부 열 번호로 AI 결과를 구분한다."""
@@ -31,8 +32,8 @@ def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame, ai_names: list[str
             raise ValueError("같은 대상의 항목이 중복되어 있습니다. 보고서를 확인하세요.")
         results = results.rename(columns={source_col: col})
         items = items.merge(results, on=COMPARE_KEYS, how="left", sort=False, validate="one_to_one")
-        values = items[col].fillna("").astype(str).str.strip()
-        items[col] = values.where(values.isin(["취약", "양호", "N/A"]), NO_RESULT)
+        values = items[col].fillna("").astype(str).str.strip().replace({"미확정": OTHER, "판정보류": OTHER})
+        items[col] = values.where(values.isin(RESULTS), NO_RESULT)
         result_cols.append(col)
     values = items[result_cols]
     differs = values.eq("취약").any(axis=1) & values.eq("양호").any(axis=1)

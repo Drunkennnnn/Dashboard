@@ -36,7 +36,7 @@ PHASE_COLORS = {"최초 진단": PHASE_FIRST, "이행 점검": PHASE_AFTER}
 
 STATUS_COLORS = {"조치 완료": GOOD, "조치 미흡": WARN, "미조치": VULN, "미점검": MUTED}
 SEVERITY_COLORS = {"상": VULN, "중": WARN, "하": BORDER, "미표기": MUTED}
-RESULT_COLORS = {"취약": VULN, "양호": GOOD, "N/A": MUTED}
+RESULT_COLORS = {"취약": VULN, "양호": GOOD, "기타": WARN, "N/A": MUTED}
 
 # 시안(dashboard-ui.tsx)의 Status 체계. 등급·판정을 네 가지 상태로 모은다.
 STATUS_COLOR = {"취약": VULN, "주의": WARN, "양호": GOOD, "그 외": MUTED}

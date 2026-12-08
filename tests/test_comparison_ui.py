@@ -14,6 +14,10 @@ comparison_ui.render(st.session_state['manual'], st.session_state['ai'])
 
 class ComparisonUITests(unittest.TestCase):
     def run_view(self, m, a):
+        m = m.copy()
+        a = a.copy()
+        m["대상"] = m["대상"].replace({"A": "사용자 쇼핑몰"})
+        a["대상"] = a["대상"].replace({"A": "사용자 쇼핑몰"})
         app = AppTest.from_string(SCRIPT, default_timeout=20)
         app.session_state['manual'] = m
         app.session_state['ai'] = a
@@ -46,17 +50,19 @@ class ComparisonUITests(unittest.TestCase):
         self.run_view(manual([('A', '1', '양호'), ('A', '2', 'N/A')]),
                       ai([('Z', 'A', '1', '양호'), ('Z', 'A', '2', 'N/A')]))
 
-    def test_target_defaults_to_ai_and_switches(self):
+    def test_target_is_fixed_to_shopping_mall(self):
         app = self.run_view(manual([('B', '1', '양호'), ('A', '2', '취약')]),
                             ai([('Z', 'A', '2', '양호'), ('Y', 'B', '1', '취약')]))
-        self.assertEqual(app.selectbox(key='comparison_target').value, ('웹', 'A'))
+        self.assertFalse(any(box.label == '진단 대상' for box in app.selectbox))
         self.assertTrue(any('전체 1개 항목' in caption.value for caption in app.caption))
-        app.selectbox(key='comparison_target').set_value(('웹', 'B')).run()
+        self.assertEqual(app.selectbox(key='detail_ai').options, ['Z'])
+
+    def test_other_appears_only_when_present(self):
+        app = self.run_view(manual([('A', '1', '기타')]), ai([('Z', 'A', '1', '취약')]))
+        self.assertTrue(any('>기타<' in m.value for m in app.markdown))
         self.assertFalse(app.exception)
-        self.assertTrue(any('이 AI의 보고서가 없습니다' in info.value for info in app.info))
-        app.selectbox(key='detail_ai').set_value('Y').run()
-        self.assertFalse(app.exception)
-        self.assertFalse(any('이 AI의 보고서가 없습니다' in info.value for info in app.info))
+        without_other = self.run_view(manual([('A', '1', '양호')]), ai([('Z', 'A', '1', '취약')]))
+        self.assertFalse(any('>기타<' in m.value for m in without_other.markdown))
 
     def test_tool_selection_changes_details_and_filters(self):
         app = self.run_view(manual([('A', '1', '취약')]),

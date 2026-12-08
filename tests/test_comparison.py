@@ -1,4 +1,5 @@
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
 import pandas as pd
@@ -40,8 +41,8 @@ class ComparisonTests(unittest.TestCase):
         counts = core.result_counts(items, names)
         self.assertEqual(counts["진단"].tolist(), ["수동 진단", "Z", "B"])
         self.assertEqual(counts[core.RESULTS].sum(axis=1).tolist(), [3, 3, 3])
-        self.assertEqual(counts.iloc[0][core.RESULTS].tolist(), [1, 0, 1, 1])
-        self.assertEqual(counts.iloc[1][core.RESULTS].tolist(), [1, 1, 0, 1])
+        self.assertEqual(counts.iloc[0][core.RESULTS].tolist(), [1, 0, 0, 1, 1])
+        self.assertEqual(counts.iloc[1][core.RESULTS].tolist(), [1, 1, 0, 0, 1])
         self.assertEqual(counts.iloc[2][core.NO_RESULT], 3)
         detail = core.ai_details(items, core.select_target(a, targets[0]), "Z", 0)
         self.assertEqual(detail.loc[detail["항목코드"] == "3", "항목명"].iloc[0], "AI 항목 3")
@@ -71,6 +72,26 @@ class ComparisonTests(unittest.TestCase):
         self.assertFalse(items["비교 상태"].eq("결과 다름").any())
         self.assertEqual(items["N/A 수"].sum(), 2)
         self.assertEqual(items["결과 없음 수"].sum(), 1)
+
+    def test_other_is_separate_from_na_and_missing(self):
+        items, names = core.comparison_items(
+            manual([("A", "1", "기타"), ("A", "2", "N/A")]),
+            ai([("Z", "A", "1", "취약"), ("Z", "A", "3", "판정보류")]))
+        self.assertEqual(items.loc[items["항목코드"] == "1", "수동 진단"].iloc[0], "기타")
+        self.assertEqual(items.loc[items["항목코드"] == "1", "비교 상태"].iloc[0], "비교할 결과 부족")
+        self.assertEqual(items.loc[items["항목코드"] == "3", "ai_result_0"].iloc[0], "기타")
+        self.assertEqual(core.result_counts(items, names)["기타"].tolist(), [1, 1])
+        self.assertEqual(report_data._result("미확정"), "기타")
+        self.assertEqual(report_data._status("판정보류"), "기타")
+
+    def test_word_report_keeps_explicit_other_and_na(self):
+        tables = [
+            [["항목코드", "진단항목"], ["A-1", "첫 항목"], ["A-2", "둘째 항목"]],
+            [["항목코드", "진단결과"], ["A-1", "미확정"], ["A-2", "N/A"]],
+        ]
+        with patch.object(report_data, "_word_tables", return_value=tables):
+            rows = report_data._word_rows(BytesIO(), "sample.docx", "웹", "사용자 쇼핑몰")
+        self.assertEqual([row["최초 진단 결과"] for row in rows], ["기타", "N/A"])
 
     def test_empty_and_no_vulnerabilities(self):
         items, names = core.comparison_items(manual([]), ai([]))

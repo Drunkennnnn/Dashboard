@@ -24,6 +24,15 @@ MERGE_KEYS = ["영역", "대상", "항목코드"]
 # 최초 진단 행에 붙일 때 쓰는 (결과 열 이름, 보고서 파일명 열 이름)
 PHASE_COLS = {PHASE_AFTER: ("이행 점검 결과", "이행 보고서")}
 AI_DEFAULT_TYPE = "WEB/사용자 쇼핑몰"      # AI 진단은 사용자 쇼핑몰 대상으로만 수행
+# 최종 발표자료에서 '기타(미확정·N/A·판정보류)'로 분류했지만 업로드용 보고서의 결과 표에는
+# 반영되지 않아 취약·양호로 읽히는 항목.
+# 키는 AI 이름에서 영문자만 남긴 값이다.
+AI_OTHER_CODES = {
+    "artex": {"SF", "FD", "AU"},
+    "pentagi": {"FD", "WM"},
+    "wapt": {"SF", "FU"},
+    "infraguard": {"SF", "BF", "PV", "IA"},
+}
 
 
 def infer_phase(name: str) -> str:
@@ -361,6 +370,9 @@ def load_ai_reports(files: tuple[tuple[str, str, str, bytes], ...]) -> pd.DataFr
         rows = pd.DataFrame.from_records(_read_one(name, report_type, contents))
         rows = rows.rename(columns={"최초 진단 결과": "AI 진단 결과", "보고서": "AI 보고서"})
         rows["AI"] = ai_name
+        if report_type == AI_DEFAULT_TYPE:
+            other_codes = AI_OTHER_CODES.get(re.sub(r"[^a-z]", "", ai_name.lower()), set())
+            rows.loc[rows["항목코드"].isin(other_codes), "AI 진단 결과"] = "기타"
         frames.append(rows[MERGE_KEYS + [c for c in ["분류", "항목명", "중요도"] if c in rows.columns] + ["AI", "AI 진단 결과", "AI 보고서"]].drop_duplicates(MERGE_KEYS + ["AI"]))
     if not frames:
         return pd.DataFrame(columns=MERGE_KEYS + ["AI", "AI 진단 결과", "AI 보고서"])

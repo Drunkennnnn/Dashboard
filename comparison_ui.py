@@ -10,14 +10,22 @@ import diagnosis_comparison as comparison
 import presentation_ui as ui
 
 
-RESULT_COLORS = {"취약": ui.VULN, "양호": ui.GOOD, "기타": ui.WARN,
+RESULT_COLORS = {"취약": ui.VULN, "양호": ui.GOOD, "기타": ui.MUTED,
                  "N/A": ui.MUTED, comparison.NO_RESULT: "#d9cdbd"}
 
 
 def shown_results(counts: pd.DataFrame) -> list[str]:
-    """기타 판정은 실제로 있을 때만 범례와 카드에 넣는다."""
+    """기타·N/A 판정은 실제로 있을 때만 범례와 카드에 넣는다."""
     return [result for result in comparison.RESULTS
-            if result != comparison.OTHER or int(counts[result].sum()) > 0]
+            if result not in (comparison.OTHER, "N/A") or int(counts[result].sum()) > 0]
+
+
+def merge_other(counts: pd.DataFrame) -> pd.DataFrame:
+    """전체 비교 막대에서는 N/A를 기타(미확정·N/A·판정보류)로 합친다."""
+    merged = counts.copy()
+    merged[comparison.OTHER] += merged["N/A"]
+    merged["N/A"] = 0
+    return merged
 
 
 def distribution_chart(counts: pd.DataFrame, total: int) -> alt.LayerChart:
@@ -63,8 +71,9 @@ def render(df: pd.DataFrame, ai: pd.DataFrame) -> None:
     counts = comparison.result_counts(items, names)
     st.subheader("전체 비교")
     st.caption(f"{target[0]} · {target[1]} · 전체 {len(items)}개 항목")
-    st.altair_chart(distribution_chart(counts, len(items)), width="stretch")
+    st.altair_chart(distribution_chart(merge_other(counts), len(items)), width="stretch")
     st.caption("한 항목에서 취약점이 여러 건 나와도 1개 항목으로 셉니다. "
+               "‘기타’는 미확정·N/A·판정보류를 합친 것입니다. "
                "보고서에 판정이 없거나 해당 항목이 없으면 ‘진단 결과 없음’으로 표시합니다.")
     ui.section_divider()
     if names:

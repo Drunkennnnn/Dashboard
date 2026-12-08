@@ -430,26 +430,6 @@ def section_divider() -> None:
     _render('<hr class="ppt-section-divider">')
 
 
-def comparison_banner(diff_count: int, total_items: int) -> str:
-    return (f'<div class="ppt-ai-takeaway">'
-            f'<div class="ppt-ai-takeaway-main">수동 진단과 AI 진단 결과를 나란히 비교합니다.</div>'
-            f'<div class="ppt-ai-takeaway-sub">전체 {total_items:,}개 항목 중 '
-            f'<b style="color:{WARN}">결과가 다른 항목 {diff_count:,}개</b></div></div>')
-
-
-def comparison_card(name: str, agreement: float | None, vuln_agreement: float | None,
-                    manual_count: int, ai_count: int, compared: int) -> str:
-    fmt = lambda value: f"{value:.1f}%" if pd.notna(value) else "—"
-    return (f'<div class="ppt-card" style="padding:28px">'
-            f'<div class="ppt-metric-head">{_e(name)}</div>'
-            f'<div style="color:var(--muted-ink);margin-top:14px">결과 일치율</div>'
-            f'<div class="ppt-metric-value">{fmt(agreement)}</div>'
-            f'<div class="ppt-divider" style="margin:16px 0"></div>'
-            f'<div>취약 항목 일치율 <b>{fmt(vuln_agreement)}</b></div>'
-            f'<div style="margin-top:12px">수동 취약 {manual_count}건 · AI 취약 {ai_count}건</div>'
-            f'<div style="color:var(--muted-ink);margin-top:8px">공통 비교 항목 {compared}개</div></div>')
-
-
 def stack_bar(label: str, parts: list[tuple[str, str, int]]) -> str:
     """칸 안에 글자가 들어간 가로 누적 바. 시안의 StackBar 컴포넌트.
 

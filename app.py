@@ -358,7 +358,7 @@ if df.empty and ai_filtered.empty:
 
 dom_sum = core.summarize(df, "영역")
 tgt_sum = core.summarize(df, "대상")
-tab_over, tab_remediation, tab_ai = st.tabs(["전체 결과", "이행 현황", "진단 비교"])
+tab_over, tab_remediation, tab_ai = st.tabs(["전체 결과", "이행 현황", "AI 자동화 진단"])
 
 # ── 발표자료와 같은 진단 결과 화면 ──
 with tab_over:

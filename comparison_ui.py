@@ -1,5 +1,6 @@
-"""진단 비교 탭."""
+"""AI 자동화 진단: 전체 분포, 도구별 상세, 항목별 비교."""
 from html import escape
+import json
 
 import altair as alt
 import pandas as pd
@@ -9,72 +10,128 @@ import diagnosis_comparison as comparison
 import presentation_ui as ui
 
 
+RESULT_COLORS = [ui.VULN, ui.GOOD, ui.MUTED, "#d9cdbd"]
+
+
+def distribution_chart(counts: pd.DataFrame, total: int) -> alt.LayerChart:
+    """수동·AI 모두 같은 길이와 색상으로 표시하는 가로 누적 막대."""
+    rows = []
+    for _, source in counts.iterrows():
+        start = 0
+        for result in comparison.RESULTS:
+            count = int(source[result])
+            rows.append({"진단 ID": source["진단 ID"], "진단": source["진단"], "결과": result,
+                         "건수": count, "시작": start, "끝": start + count, "중앙": start + count / 2})
+            start += count
+    labels = dict(zip(counts["진단 ID"], counts["진단"]))
+    base = alt.Chart(pd.DataFrame(rows)).encode(
+        y=alt.Y("진단 ID:N", sort=counts["진단 ID"].tolist(), title=None,
+                axis=alt.Axis(labelExpr=json.dumps(labels, ensure_ascii=False) + "[datum.label]",
+                              labelLimit=260, labelPadding=14, ticks=False, domain=False)),
+        tooltip=[alt.Tooltip("진단:N"), alt.Tooltip("결과:N"), alt.Tooltip("건수:Q", format="d")])
+    bars = base.mark_bar(size=32).encode(
+        x=alt.X("시작:Q", title="진단 항목 수", scale=alt.Scale(domain=[0, max(total, 1)], nice=False),
+                axis=alt.Axis(tickMinStep=1)), x2="끝:Q",
+        color=alt.Color("결과:N", title=None, sort=comparison.RESULTS,
+                        scale=alt.Scale(domain=comparison.RESULTS, range=RESULT_COLORS),
+                        legend=alt.Legend(orient="bottom")))
+    text = base.transform_filter(alt.datum["건수"] > 0).mark_text(fontSize=14, fontWeight=700).encode(
+        x=alt.X("중앙:Q", scale=alt.Scale(domain=[0, max(total, 1)], nice=False)), text=alt.Text("건수:Q", format="d"),
+        color=alt.condition(alt.datum["결과"] == comparison.NO_RESULT, alt.value("#46392e"), alt.value("white")))
+    return (bars + text).properties(height=max(110, len(counts) * 58))
+
+
 def render(df: pd.DataFrame, ai: pd.DataFrame) -> None:
-    ui.page_heading("진단 비교")
-    items, names = comparison.comparison_items(df, ai)
-    if items.empty:
+    ui.page_heading("AI 자동화 진단")
+    targets = comparison.comparison_targets(df, ai)
+    if not targets:
         st.info("비교할 진단 결과가 없습니다.")
         return
-    if not names:
-        st.info("AI 보고서를 올리고 보고서 단계를 ‘AI 진단’으로 선택하세요.")
-    score = comparison.ai_summary(comparison.ai_compare(df, ai))
-    diff_count = int(items["비교 상태"].eq("결과 다름").sum())
-    st.html(ui.comparison_banner(diff_count, len(items)))
-    st.caption("일치율은 결과가 얼마나 비슷한지 나타냅니다. 진단의 정확도를 뜻하지 않습니다.")
-    with st.expander("계산 방법"):
-        st.markdown("수동과 각 AI가 모두 **취약 또는 양호**로 판정한 항목만 계산합니다. "
-                    "진단 범위가 다르면 AI마다 비교 항목 수도 달라집니다.")
-        st.markdown("- **결과 일치율**: 결과가 같은 항목 ÷ 공통 비교 항목\n"
-                    "- **취약 항목 일치율**: 둘 다 취약인 항목 ÷ 둘 중 하나라도 취약인 항목\n"
-                    "- **취약 건수**: 공통 비교 항목에서 각각 취약으로 판정한 건수")
-        st.caption("N/A와 결과가 없는 항목은 계산에서 제외합니다. 계산할 항목이 없으면 —로 표시합니다. "
-                   "여러 AI의 결과가 같아도 정답을 뜻하지는 않습니다.")
+    if st.session_state.get("comparison_target") not in targets:
+        st.session_state["comparison_target"] = targets[0]
+    target = st.selectbox("진단 대상", targets, format_func=lambda value: f"{value[0]} · {value[1]}",
+                          key="comparison_target")
+    names = list(ai.get("AI", pd.Series(dtype=str)).drop_duplicates())
+    scoped_manual = comparison.select_target(df, target)
+    scoped_ai = comparison.select_target(ai, target)
+    items, names = comparison.comparison_items(scoped_manual, scoped_ai, names)
+    counts = comparison.result_counts(items, names)
+    st.subheader("전체 비교")
+    st.caption(f"{target[0]} · {target[1]} · 전체 {len(items)}개 항목")
+    st.altair_chart(distribution_chart(counts, len(items)), width="stretch")
+    st.caption("한 항목에서 취약점이 여러 건 나와도 1개 항목으로 셉니다. "
+               "보고서에 판정이 없거나 해당 항목이 없으면 ‘진단 결과 없음’으로 표시합니다.")
     ui.section_divider()
-    if not score.empty:
-        st.subheader("진단별 결과")
-        for start in range(0, len(score), 3):
-            chunk = score.iloc[start:start + 3]
-            for col, (_, row) in zip(st.columns(len(chunk)), chunk.iterrows()):
-                with col:
-                    st.html(ui.comparison_card(str(row["AI"]), row["결과 일치율(%)"],
-                                               row["취약 항목 일치율(%)"], int(row["수동 취약"]),
-                                               int(row["AI 취약"]), int(row["비교 항목"])))
-        ui.section_divider()
-        st.subheader("결과 일치율")
-        rates = ["결과 일치율(%)", "취약 항목 일치율(%)"]
-        long = score.melt("AI", rates, "지표", "값")
-        # None은 0으로 바꾸지 않는다. 막대를 그리지 않고 아래 표에 —로 표시한다.
-        chart_data = long.dropna(subset=["값"])
-        if chart_data.empty:
-            st.info("일치율을 계산할 공통 항목이 없습니다.")
-        else:
-            base = alt.Chart(chart_data).encode(
-                x=alt.X("AI:N", sort=names, title=None, axis=alt.Axis(labelAngle=0)),
-                xOffset=alt.XOffset("지표:N", sort=rates),
-                y=alt.Y("값:Q", title="%", scale=alt.Scale(domain=[0, 100])),
-                tooltip=["AI:N", "지표:N", alt.Tooltip("값:Q", format=".1f")])
-            st.altair_chart(base.mark_bar(cornerRadiusEnd=4).encode(
-                color=alt.Color("지표:N", sort=rates, title=None,
-                                scale=alt.Scale(domain=rates, range=["#516c91", "#8d82a6"]),
-                                legend=alt.Legend(orient="top"))) +
-                base.mark_text(dy=-9, fontSize=13, fontWeight=700).encode(text=alt.Text("값:Q", format=".1f")),
-                width="stretch")
-        st.caption("막대가 없는 값은 아래 표에서 —로 표시합니다.")
-        ui.section_divider()
-        st.subheader("결과 요약")
-        columns = ["AI", "비교 항목", "수동 취약", "AI 취약", "결과 같음", "결과 다름"] + rates
-        fmt = lambda value: f"{value:.1f}%" if pd.notna(value) else "—"
-        rows = [[escape(str(row[c])) if c == "AI" else fmt(row[c]) if c in rates else int(row[c])
-                 for c in columns] for _, row in score.iterrows()]
-        st.html(ui.data_table([c.replace("(%)", "") for c in columns], rows))
-        st.caption("수동 취약과 AI 취약 건수는 각 행의 공통 비교 항목에서 집계합니다.")
-        excluded = ["AI", "수동 N/A", "AI N/A", "수동 결과 없음", "AI 결과 없음"]
-        st.html(ui.data_table(excluded, [[escape(str(row[c])) if c == "AI" else int(row[c])
-                                        for c in excluded] for _, row in score.iterrows()]))
-        st.caption("위 제외 건수는 현재 선택한 영역의 전체 항목에서 각각 셉니다. "
-                   "같은 항목이 양쪽 건수에 포함될 수 있습니다.")
-        ui.section_divider()
+    if names:
+        _render_ai_details(items, scoped_ai, names, counts)
+    else:
+        st.info("AI 보고서를 올리면 도구별 상세 결과를 볼 수 있습니다.")
+    ui.section_divider()
+    _render_all_items(items, names)
 
+
+def _render_ai_details(items: pd.DataFrame, ai: pd.DataFrame, names: list[str], counts: pd.DataFrame) -> None:
+    st.subheader("AI별 상세 결과")
+    if st.session_state.get("detail_ai") not in names:
+        st.session_state["detail_ai"] = names[0]
+    selected = st.selectbox("AI 도구", names, key="detail_ai")
+    index = names.index(selected)
+    count = counts[counts["진단 ID"] == f"ai_result_{index}"].iloc[0]
+    st.markdown(f"**{escape(selected)}** · 선택한 대상 {len(items)}개 항목")
+    ui.metric_cards([(result, f"{int(count[result]):,}", "개 항목", result if result in ["취약", "양호"] else "")
+                     for result in comparison.RESULTS])
+    detail = comparison.ai_details(items, ai, selected, index)
+    dist_col, note_col = st.columns([1, 2], gap="large")
+    with dist_col:
+        distribution = pd.DataFrame([{"결과": result, "건수": int(count[result])}
+                                     for result in comparison.RESULTS if count[result] > 0])
+        if not distribution.empty:
+            ring = alt.Chart(distribution).mark_arc(innerRadius=55, outerRadius=85).encode(
+                theta=alt.Theta("건수:Q"),
+                color=alt.Color("결과:N", sort=comparison.RESULTS, title=None,
+                                scale=alt.Scale(domain=comparison.RESULTS, range=RESULT_COLORS),
+                                legend=alt.Legend(orient="bottom")),
+                tooltip=["결과:N", alt.Tooltip("건수:Q", format="d")])
+            st.altair_chart(ring.properties(height=210), width="stretch")
+    with note_col:
+        st.markdown("**결과 분포**")
+        st.caption("선택한 AI의 보고서에 기록된 판정입니다.")
+        st.caption("N/A는 보고서에 해당 없음으로 표시된 항목입니다. "
+                   "진단 결과 없음은 판정이 비어 있거나 이 AI의 보고서에 없는 항목입니다.")
+        if not ai.get("AI", pd.Series(dtype=str)).eq(selected).any():
+            st.info("선택한 대상에 이 AI의 보고서가 없습니다.")
+    filters = st.columns([2, 2, 3])
+    results = filters[0].multiselect("진단 결과", comparison.RESULTS, key="detail_results")
+    severity = filters[1].multiselect("중요도", ["상", "중", "하"], key="detail_severity")
+    query = filters[2].text_input("검색 (대상·항목코드·항목명)", key="detail_query")
+    view = detail
+    if results:
+        view = view[view["진단 결과"].isin(results)]
+    if severity:
+        view = view[view["중요도"].isin(severity)]
+    view = _search(view, query)
+    st.caption("필터는 아래 항목 목록에 적용됩니다. 위 요약은 선택한 대상의 전체 결과입니다.")
+    left, right = st.columns([5, 1])
+    left.markdown(f"**{len(view)}건** / 전체 {len(detail)}건")
+    right.download_button("CSV로 내려받기", view.to_csv(index=False).encode("utf-8-sig"),
+                          "AI상세결과.csv", "text/csv", key="detail_download")
+    if view.empty:
+        st.info("조건에 맞는 항목이 없습니다.")
+    else:
+        rows = [[escape(str(row[c])) for c in ["영역", "대상", "항목코드", "항목명"]] +
+                [ui.severity_pill(row["중요도"]), ui.result_text(row["진단 결과"])] for _, row in view.iterrows()]
+        st.html('<div class="ppt-table-scroll">' + ui.data_table(list(detail.columns), rows) + '</div>')
+
+
+def _search(frame: pd.DataFrame, query: str) -> pd.DataFrame:
+    if not query:
+        return frame
+    return frame[frame[["대상", "항목코드", "항목명"]].apply(
+        lambda col: col.str.contains(query, case=False, regex=False)).any(axis=1)]
+
+
+def _render_all_items(items: pd.DataFrame, names: list[str]) -> None:
+    diff_count = int(items["비교 상태"].eq("결과 다름").sum())
     st.subheader("항목별 비교")
     only_diff = st.toggle("결과가 다른 항목만 보기", value=False, key="ai_only_diff")
     fields = st.columns([2, 3])

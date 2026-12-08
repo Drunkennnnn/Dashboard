@@ -7,10 +7,12 @@ import pandas as pd
 COMPARE_KEYS = ["영역", "대상", "항목코드"]
 COMPARE_META = ["분류", "항목명", "중요도"]
 NO_RESULT = "진단 결과 없음"
+RESULTS = ["취약", "양호", "N/A", NO_RESULT]
 
-def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame, ai_names: list[str] | None = None) -> tuple[pd.DataFrame, list[str]]:
     """모든 보고서의 항목을 모은다. 이름 대신 내부 열 번호로 AI 결과를 구분한다."""
-    ai_names = list(ai_long.get("AI", pd.Series(dtype=str)).drop_duplicates())
+    if ai_names is None:
+        ai_names = list(ai_long.get("AI", pd.Series(dtype=str)).drop_duplicates())
     sources = [df] + [ai_long[ai_long["AI"] == name] for name in ai_names]
     metadata = []
     for source in sources:
@@ -24,6 +26,7 @@ def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame) -> tuple[pd.DataFr
         col = "수동 진단" if index == 0 else f"ai_result_{index - 1}"
         source_col = "최초 진단 결과" if index == 0 else "AI 진단 결과"
         results = source.reindex(columns=COMPARE_KEYS + [source_col]).copy()
+        results = results.drop_duplicates()
         if results.duplicated(COMPARE_KEYS).any():
             raise ValueError("같은 대상의 항목이 중복되어 있습니다. 보고서를 확인하세요.")
         results = results.rename(columns={source_col: col})
@@ -42,41 +45,32 @@ def comparison_items(df: pd.DataFrame, ai_long: pd.DataFrame) -> tuple[pd.DataFr
     return items, ai_names
 
 
-def ai_compare(df: pd.DataFrame, ai_long: pd.DataFrame) -> pd.DataFrame:
-    """수동과 각 AI의 결과를 같은 항목 범위에서 나란히 비교한다."""
-    items, names = comparison_items(df, ai_long)
-    columns = COMPARE_KEYS + COMPARE_META + ["수동 진단", "AI", "AI 진단", "비교 가능"]
-    frames = []
-    for index, name in enumerate(names):
-        frame = items[COMPARE_KEYS + COMPARE_META + ["수동 진단", f"ai_result_{index}"]].copy()
-        frame = frame.rename(columns={f"ai_result_{index}": "AI 진단"})
-        frame["AI"] = name
-        frame["비교 가능"] = frame[["수동 진단", "AI 진단"]].isin(["취약", "양호"]).all(axis=1)
-        frames.append(frame)
-    return pd.concat(frames, ignore_index=True)[columns] if frames else pd.DataFrame(columns=columns)
+def comparison_targets(df: pd.DataFrame, ai: pd.DataFrame) -> list[tuple[str, str]]:
+    """AI 보고서에 있는 대상을 먼저 제시한다."""
+    targets = pd.concat([source.reindex(columns=COMPARE_KEYS[:2]) for source in [ai, df]], ignore_index=True)
+    return list(targets.drop_duplicates().itertuples(index=False, name=None))
 
 
-def ai_summary(cmp_df: pd.DataFrame, by: str = "AI") -> pd.DataFrame:
-    """공통으로 판정한 항목의 일치율과 진단별 N/A·누락 건수."""
-    columns = [by, "비교 항목", "수동 취약", "AI 취약", "결과 같음", "결과 다름",
-               "수동 N/A", "AI N/A", "수동 결과 없음", "AI 결과 없음",
-               "결과 일치율(%)", "취약 항목 일치율(%)"]
+def select_target(source: pd.DataFrame, target: tuple[str, str]) -> pd.DataFrame:
+    if source.empty:
+        return source.copy()
+    return source[source["영역"].eq(target[0]) & source["대상"].eq(target[1])].copy()
+
+
+def result_counts(items: pd.DataFrame, names: list[str]) -> pd.DataFrame:
+    """동일한 항목 목록에서 각 진단의 결과 건수를 독립적으로 센다."""
     rows = []
-    for name, group in cmp_df.groupby(by, sort=False):
-        valid = group[group["비교 가능"]]
-        manual, ai = valid["수동 진단"], valid["AI 진단"]
-        same = int(manual.eq(ai).sum())
-        both_v = int((manual.eq("취약") & ai.eq("취약")).sum())
-        any_v = int((manual.eq("취약") | ai.eq("취약")).sum())
-        rows.append({by: name, "비교 항목": len(valid),
-                     "수동 취약": int(manual.eq("취약").sum()), "AI 취약": int(ai.eq("취약").sum()),
-                     "결과 같음": same, "결과 다름": len(valid) - same,
-                     "수동 N/A": int(group["수동 진단"].eq("N/A").sum()),
-                     "AI N/A": int(group["AI 진단"].eq("N/A").sum()),
-                     "수동 결과 없음": int(group["수동 진단"].eq(NO_RESULT).sum()),
-                     "AI 결과 없음": int(group["AI 진단"].eq(NO_RESULT).sum()),
-                     "결과 일치율(%)": round(same / len(valid) * 100, 1) if len(valid) else None,
-                     "취약 항목 일치율(%)": round(both_v / any_v * 100, 1) if any_v else None})
-    return pd.DataFrame(rows, columns=columns)
+    for column, name in [("수동 진단", "수동 진단")] + [(f"ai_result_{i}", name) for i, name in enumerate(names)]:
+        counts = items[column].value_counts()
+        rows.append({"진단 ID": column, "진단": name,
+                     **{result: int(counts.get(result, 0)) for result in RESULTS}})
+    return pd.DataFrame(rows)
 
 
+def ai_details(items: pd.DataFrame, ai: pd.DataFrame, name: str, index: int) -> pd.DataFrame:
+    """AI가 작성한 설명·중요도와 실제 판정. 보고서에 없는 항목은 결과 없음으로 남긴다."""
+    columns = ["영역", "대상", "항목코드", "항목명", "중요도", "진단 결과"]
+    details = items[COMPARE_KEYS + [f"ai_result_{index}"]].rename(columns={f"ai_result_{index}": "진단 결과"})
+    metadata = ai[ai["AI"].eq(name)].reindex(columns=COMPARE_KEYS + ["항목명", "중요도"]).drop_duplicates(COMPARE_KEYS)
+    details = details.merge(metadata, on=COMPARE_KEYS, how="left", validate="one_to_one").fillna("")
+    return details[columns]

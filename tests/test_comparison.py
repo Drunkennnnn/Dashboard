@@ -30,22 +30,30 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(extra["항목명"], "AI 항목 2")
         self.assertEqual(extra["ai_result_0"], "취약")
 
-    def test_rates_are_symmetric_and_use_common_scope(self):
-        m = manual([("A", str(i), v) for i, v in enumerate(["취약", "취약", "양호", "양호", "N/A", ""])])
-        a = ai([("Z", "A", str(i), v) for i, v in enumerate(["취약", "양호", "취약", "양호", "취약", "취약"])])
-        result = core.ai_summary(core.ai_compare(m, a)).iloc[0]
-        self.assertEqual(result["비교 항목"], 4)
-        self.assertEqual(result["결과 일치율(%)"], 50)
-        self.assertEqual(result["취약 항목 일치율(%)"], 33.3)
-        self.assertEqual(result["수동 취약"], 2)
-        self.assertEqual(result["AI 취약"], 2)
-        self.assertEqual(result["수동 N/A"], 1)
-        self.assertEqual(result["수동 결과 없음"], 1)
-        swapped_m = a.drop(columns="AI").rename(columns={"AI 진단 결과": "최초 진단 결과"})
-        swapped_a = m.rename(columns={"최초 진단 결과": "AI 진단 결과"}).assign(AI="Z")
-        swapped = core.ai_summary(core.ai_compare(swapped_m, swapped_a)).iloc[0]
-        for col in ["결과 일치율(%)", "취약 항목 일치율(%)"]:
-            self.assertEqual(result[col], swapped[col])
+    def test_counts_include_all_results_without_manual_baseline(self):
+        m = manual([("A", "1", "취약"), ("A", "2", "N/A"), ("B", "1", "양호")])
+        a = ai([("Z", "A", "2", "양호"), ("Z", "A", "3", "취약"), ("B", "B", "1", "취약")])
+        targets = core.comparison_targets(m, a)
+        self.assertEqual(targets[0], ("웹", "A"))
+        items, names = core.comparison_items(core.select_target(m, targets[0]), core.select_target(a, targets[0]), ["Z", "B"])
+        self.assertEqual(len(items), 3)
+        counts = core.result_counts(items, names)
+        self.assertEqual(counts["진단"].tolist(), ["수동 진단", "Z", "B"])
+        self.assertEqual(counts[core.RESULTS].sum(axis=1).tolist(), [3, 3, 3])
+        self.assertEqual(counts.iloc[0][core.RESULTS].tolist(), [1, 0, 1, 1])
+        self.assertEqual(counts.iloc[1][core.RESULTS].tolist(), [1, 1, 0, 1])
+        self.assertEqual(counts.iloc[2][core.NO_RESULT], 3)
+        detail = core.ai_details(items, core.select_target(a, targets[0]), "Z", 0)
+        self.assertEqual(detail.loc[detail["항목코드"] == "3", "항목명"].iloc[0], "AI 항목 3")
+        self.assertEqual(detail.loc[detail["항목코드"] == "1", "진단 결과"].iloc[0], core.NO_RESULT)
+        self.assertEqual(detail.loc[detail["항목코드"] == "2", "중요도"].iloc[0], "중")
+
+    def test_duplicate_findings_count_once(self):
+        m = manual([("A", "1", "취약"), ("A", "1", "취약")])
+        a = ai([("Z", "A", "1", "양호"), ("Z", "A", "1", "양호")])
+        items, names = core.comparison_items(m, a)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(core.result_counts(items, names)[core.RESULTS].sum(axis=1).tolist(), [1, 1])
 
     def test_ai_disagreement_without_manual_and_upload_order(self):
         a = ai([("Z", "A", "1", "취약"), ("B", "A", "1", "양호"), ("B", "B", "1", "취약")])
@@ -53,9 +61,9 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(names, ["Z", "B"])
         self.assertEqual(items.iloc[0]["비교 상태"], "결과 다름")
         self.assertEqual(items.iloc[1]["비교 상태"], "비교할 결과 부족")
-        score = core.ai_summary(core.ai_compare(manual([]), a))
-        self.assertEqual(score["AI"].tolist(), names)
-        self.assertTrue(score["결과 일치율(%)"].isna().all())
+        counts = core.result_counts(items, names)
+        self.assertEqual(counts["진단"].tolist(), ["수동 진단"] + names)
+        self.assertEqual(counts.iloc[0][core.NO_RESULT], 2)
 
     def test_na_and_missing_are_not_disagreement(self):
         items, _ = core.comparison_items(manual([("A", "1", "N/A"), ("A", "2", "미기재")]),
@@ -68,10 +76,10 @@ class ComparisonTests(unittest.TestCase):
         items, names = core.comparison_items(manual([]), ai([]))
         self.assertTrue(items.empty)
         self.assertEqual(names, [])
-        self.assertTrue(core.ai_summary(core.ai_compare(manual([]), ai([]))).empty)
-        score = core.ai_summary(core.ai_compare(manual([("A", "1", "양호")]), ai([("Z", "A", "1", "양호")]))).iloc[0]
-        self.assertEqual(score["결과 일치율(%)"], 100)
-        self.assertTrue(pd.isna(score["취약 항목 일치율(%)"]))
+        counts = core.result_counts(items, names)
+        self.assertEqual(counts[core.RESULTS].sum().sum(), 0)
+        items, names = core.comparison_items(manual([("A", "1", "양호")]), ai([("Z", "A", "1", "양호")]))
+        self.assertEqual(core.result_counts(items, names)["양호"].tolist(), [1, 1])
 
     def test_reserved_ai_name_does_not_overwrite_metadata(self):
         items, names = core.comparison_items(manual([("A", "1", "양호")]), ai([("항목명", "A", "1", "취약")]))

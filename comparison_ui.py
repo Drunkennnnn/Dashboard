@@ -13,6 +13,39 @@ import presentation_ui as ui
 RESULT_COLORS = {"취약": ui.VULN, "양호": ui.GOOD, "기타": ui.MUTED,
                  "N/A": ui.MUTED, comparison.NO_RESULT: "#d9cdbd"}
 
+# 파일 이름에서 뽑은 AI 이름을 발표자료 표기로 바꾼다.
+# 키는 띄어쓰기·대소문자·'-'·'_' 를 무시한 값이다. 목록에 없는 AI는 이름을 그대로 쓴다.
+AI_DISPLAY_NAMES = {
+    "wapt": "WAPT",
+    "pentagi": "PentAGI",
+    "claudebughunter": "Claude Bug Hunter",
+    "artex": "ARTEX",
+    "infraguard": "AI-Infra-Guard",
+    "aiinfraguard": "AI-Infra-Guard",
+}
+
+
+def _ai_key(name: str) -> str:
+    return "".join(ch for ch in str(name).lower() if ch.isalnum())
+
+
+def apply_ai_display_names(ai: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """AI 이름을 발표자료 표기로 바꾸고 이름 목록을 돌려준다."""
+    if "AI" not in ai.columns:
+        return ai, []
+    ai = ai.copy()
+    ai["AI"] = ai["AI"].map(lambda name: AI_DISPLAY_NAMES.get(_ai_key(name), name))
+    return ai, list(ai["AI"].drop_duplicates())
+
+
+def sort_ai_names(counts: pd.DataFrame, names: list[str]) -> list[str]:
+    """취약 → 양호 → 기타(미확정·N/A·판정보류) 개수 내림차순, 모두 같으면 이름 알파벳순."""
+    by_name = merge_other(counts).set_index("진단")
+    def key(name: str) -> tuple:
+        row = by_name.loc[name]
+        return (-int(row["취약"]), -int(row["양호"]), -int(row[comparison.OTHER]), name.lower())
+    return sorted(names, key=key)
+
 
 def shown_results(counts: pd.DataFrame) -> list[str]:
     """기타·N/A 판정은 실제로 있을 때만 범례와 카드에 넣는다."""
@@ -66,9 +99,14 @@ def render(df: pd.DataFrame, ai: pd.DataFrame) -> None:
     if scoped_manual.empty and scoped_ai.empty:
         st.info("비교할 진단 결과가 없습니다.")
         return
-    names = list(scoped_ai.get("AI", pd.Series(dtype=str)).drop_duplicates())
+    scoped_ai, names = apply_ai_display_names(scoped_ai)
     items, names = comparison.comparison_items(scoped_manual, scoped_ai, names)
     counts = comparison.result_counts(items, names)
+    # 개수 기준으로 순서를 정한 뒤 그 순서로 다시 계산해, 막대·선택 상자·표가 모두 같은 순서가 되게 한다.
+    sorted_names = sort_ai_names(counts, names)
+    if sorted_names != names:
+        items, names = comparison.comparison_items(scoped_manual, scoped_ai, sorted_names)
+        counts = comparison.result_counts(items, names)
     st.subheader("전체 비교")
     st.caption(f"{target[0]} · {target[1]} · 전체 {len(items)}개 항목")
     st.altair_chart(distribution_chart(merge_other(counts), len(items)), width="stretch")

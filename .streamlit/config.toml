@@ -1,0 +1,8 @@
+[theme]
+# presentation_ui.py 의 색 상수와 같은 값이어야 합니다.
+primaryColor = "#be241f"
+backgroundColor = "#fbf6ee"
+secondaryBackgroundColor = "#f4e9db"
+textColor = "#2f190f"
+borderColor = "#dbcbb9"
+font = "sans serif"
